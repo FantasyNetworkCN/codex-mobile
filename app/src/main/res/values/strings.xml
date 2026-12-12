@@ -1,0 +1,9 @@
+<resources>
+    <string name="app_name">Codex</string>
+    <string name="account_status">Not signed in</string>
+    <string name="empty_title">What should we build?</string>
+    <string name="empty_subtitle">Sign in with OpenAI or connect an OpenAI-compatible endpoint to start.</string>
+    <string name="prompt_hint">Ask Codex…</string>
+    <string name="send">Send</string>
+    <string name="disclaimer">Codex can make mistakes. Review generated code.</string>
+</resources>
