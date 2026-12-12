@@ -7,11 +7,13 @@ Codex Mobile 是面向 Android 的原生 Codex 客户端。项目目标是在移
 当前提交是可构建、可启动的项目基线，包含：
 
 - 原生 Android 工程与最小依赖配置
-- Codex 风格的深色/浅色应用壳层
+- 默认简体中文、Codex 官方深色应用壳层
 - 自适应输入区与本地消息展示
 - 项目开发约束与后续能力边界
 
 登录、五小时限额查询、重置时间展示和 API 调用将在后续独立提交中实现。当前版本不会发起任何网络请求。
+
+界面图标、Codex 标识、OpenAI Sans 字体与主题色均取自本机 Codex 客户端资源，不使用手绘替代资源。资源来源见 [docs/asset-sources.md](docs/asset-sources.md)。
 
 ## 产品目标
 
@@ -19,6 +21,7 @@ Codex Mobile 是面向 Android 的原生 Codex 客户端。项目目标是在移
 - 支持添加其他 OpenAI 兼容服务。
 - 兼容 API 的默认 Base URL 为 `https://ai.nekocore.cn`。
 - 完整复刻官方 Codex 的视觉、交互与信息层级。
+- 默认界面语言为简体中文。
 - 保持低内存占用、低耗电、低冷启动时间和尽量小的安装包。
 
 ## 工程原则

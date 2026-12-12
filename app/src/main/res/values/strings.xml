@@ -1,9 +1,25 @@
 <resources>
     <string name="app_name">Codex</string>
-    <string name="account_status">Not signed in</string>
-    <string name="empty_title">What should we build?</string>
-    <string name="empty_subtitle">Sign in with OpenAI or connect an OpenAI-compatible endpoint to start.</string>
-    <string name="prompt_hint">Ask Codex…</string>
-    <string name="send">Send</string>
-    <string name="disclaimer">Codex can make mistakes. Review generated code.</string>
+    <string name="empty_title">我们要构建什么？</string>
+    <string name="prompt_hint">随心输入</string>
+    <string name="send">发送</string>
+    <string name="open_sidebar">打开侧边栏</string>
+    <string name="close_sidebar">关闭侧边栏</string>
+    <string name="search">搜索</string>
+    <string name="notifications">通知</string>
+    <string name="no_notifications">暂无通知</string>
+    <string name="new_chat">新聊天</string>
+    <string name="pinned">置顶</string>
+    <string name="projects">项目</string>
+    <string name="recent">最近</string>
+    <string name="no_recent_chats">暂无最近会话</string>
+    <string name="settings">设置</string>
+    <string name="settings_coming_soon">设置功能将在后续提交中提供</string>
+    <string name="this_computer">此计算机</string>
+    <string name="choose_project">选择项目</string>
+    <string name="full_access">完全访问</string>
+    <string name="model_name">deepseek-v4.1-flash</string>
+    <string name="model_effort">高</string>
+    <string name="expand_model_menu">展开模型菜单</string>
+    <string name="more">更多</string>
 </resources>

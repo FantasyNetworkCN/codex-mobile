@@ -26,6 +26,8 @@ This repository is the Android Codex mobile client. The app must support:
 ## UI
 
 - Match official Codex spacing, typography, colors, hierarchy, motion, and interaction patterns.
+- Extract icons, fonts, and visual assets from the local Codex installation. Do not hand-draw substitute assets.
+- Keep Simplified Chinese as the default app language.
 - Support light and dark appearance and system insets without layout overlap.
 - Reuse a small, documented design system instead of duplicating style constants.
 
