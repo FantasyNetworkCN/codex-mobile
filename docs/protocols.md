@@ -45,3 +45,5 @@ Fast maps to `service_tier: "priority"`. Reasoning effort is sent as `reasoning_
   response without tool calls.
 - Read-only calls can be grouped through `multi_tool_use_parallel`; mutations and user prompts are
   rejected inside that wrapper.
+- Long-running `exec_command` calls retain their process and output cursor, allowing
+  `write_stdin` polling/input and `close_session` termination.

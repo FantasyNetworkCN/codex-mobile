@@ -197,6 +197,7 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
         }
         workExecutor.shutdownNow();
         titleExecutor.shutdownNow();
+        ShellSessionManager.closeAll();
         super.onDestroy();
     }
 
@@ -1351,6 +1352,12 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
         }
         if ("exec_command".equals(name)) {
             return "执行命令";
+        }
+        if ("write_stdin".equals(name)) {
+            return "继续命令";
+        }
+        if ("close_session".equals(name)) {
+            return "结束命令";
         }
         if ("web_search".equals(name)) {
             return "搜索网页";

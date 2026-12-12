@@ -5,6 +5,7 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import android.net.Uri;
 import android.provider.DocumentsContract;
+import android.util.Base64;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -66,7 +67,9 @@ final class ProjectSandbox {
                 || "list_files".equals(toolName)
                 || "read_file".equals(toolName)
                 || "search_files".equals(toolName)
-                || "view_image".equals(toolName)) {
+                || "view_image".equals(toolName)
+                || "write_stdin".equals(toolName)
+                || "close_session".equals(toolName)) {
             return false;
         }
         if ("delete_file".equals(toolName)) {
@@ -194,18 +197,22 @@ final class ProjectSandbox {
                         "view_image",
                         "Inspect metadata for an image in the selected project.",
                         objectSchema(
-                                new JSONObject().put("path", stringProperty(
-                                        "Relative image path."
-                                )),
+                                new JSONObject()
+                                        .put("path", stringProperty("Relative image path."))
+                                        .put("include_data", new JSONObject()
+                                                .put("type", "boolean")
+                                                .put("default", false)
+                                                .put("description", "Include a bounded base64 "
+                                                        + "data URL in the tool result.")),
                                 new JSONArray().put("path")
                         )
                 ));
             }
             tools.put(functionTool(
                     "exec_command",
-                    "Run a shell command in the Android app-private scratch directory. This "
-                            + "shell cannot access the SAF-backed project; use file tools or "
-                            + "apply_patch for project files.",
+                    "Run a shell command in the Android app-private scratch directory. If it "
+                            + "outlives the yield window, continue it with write_stdin. This shell "
+                            + "cannot access the SAF-backed project.",
                     objectSchema(
                             new JSONObject()
                                     .put("command", stringProperty("Shell command to run."))
@@ -223,6 +230,41 @@ final class ProjectSandbox {
                                             MAX_EXEC_OUTPUT_CHARS
                                     )),
                             new JSONArray().put("command")
+                    )
+            ));
+            tools.put(functionTool(
+                    "write_stdin",
+                    "Write input to a running exec_command session and return new output. Send an "
+                            + "empty string to poll without writing.",
+                    objectSchema(
+                            new JSONObject()
+                                    .put("session_id", stringProperty(
+                                            "Session id returned by exec_command."
+                                    ))
+                                    .put("chars", stringProperty(
+                                            "Characters to send. Use an empty string to poll."
+                                    ))
+                                    .put("yield_time_ms", integerProperty(
+                                            "How long to wait for output.",
+                                            0,
+                                            30_000
+                                    ))
+                                    .put("max_output_chars", integerProperty(
+                                            "Maximum new output characters.",
+                                            1024,
+                                            MAX_EXEC_OUTPUT_CHARS
+                                    )),
+                            new JSONArray().put("session_id")
+                    )
+            ));
+            tools.put(functionTool(
+                    "close_session",
+                    "Terminate an exec_command session and return any remaining output.",
+                    objectSchema(
+                            new JSONObject().put("session_id", stringProperty(
+                                    "Session id returned by exec_command."
+                            )),
+                            new JSONArray().put("session_id")
                     )
             ));
             tools.put(functionTool(
@@ -426,6 +468,23 @@ final class ProjectSandbox {
             }
             if ("exec_command".equals(call.name)) {
                 return execCommand(context, arguments);
+            }
+            if ("write_stdin".equals(call.name)) {
+                return ShellSessionManager.write(
+                        arguments.getString("session_id"),
+                        arguments.optString("chars"),
+                        Math.max(0, Math.min(
+                                30_000,
+                                arguments.optInt("yield_time_ms", 1000)
+                        )),
+                        Math.max(1024, Math.min(
+                                MAX_EXEC_OUTPUT_CHARS,
+                                arguments.optInt("max_output_chars", MAX_EXEC_OUTPUT_CHARS)
+                        ))
+                );
+            }
+            if ("close_session".equals(call.name)) {
+                return ShellSessionManager.close(arguments.getString("session_id"));
             }
             if ("web_search".equals(call.name)) {
                 return WebTools.search(
@@ -804,14 +863,20 @@ final class ProjectSandbox {
                 size = cursor.getLong(0);
             }
         }
-        return new JSONObject()
+        JSONObject result = new JSONObject()
                 .put("ok", true)
                 .put("path", path)
                 .put("mime_type", file.mimeType)
-                .put("bytes", size)
-                .put("note", "Image metadata is available to the model. Attach the image "
-                        + "as user content to inspect its pixels.")
-                .toString();
+                .put("bytes", size);
+        if (arguments.optBoolean("include_data", false) && size <= MAX_READ_BYTES) {
+            byte[] bytes = readDocumentBytes(resolver, project, path);
+            result.put(
+                    "data_url",
+                    "data:" + file.mimeType + ";base64,"
+                            + Base64.encodeToString(bytes, Base64.NO_WRAP)
+            );
+        }
+        return result.toString();
     }
 
     private static String execCommand(Context context, JSONObject arguments)
@@ -836,36 +901,7 @@ final class ProjectSandbox {
             scratch = scratch.resolve(segment);
         }
         Files.createDirectories(scratch);
-
-        ProcessBuilder builder = new ProcessBuilder("/system/bin/sh", "-c", command);
-        builder.directory(scratch.toFile());
-        builder.redirectErrorStream(true);
-        builder.environment().put("HOME", scratch.toString());
-        builder.environment().put("TMPDIR", scratch.toString());
-        Process process = builder.start();
-        CapturedOutput captured = new CapturedOutput(maxChars);
-        Thread reader = new Thread(
-                () -> captured.read(process.getInputStream()),
-                "codex-shell-output"
-        );
-        reader.setDaemon(true);
-        reader.start();
-
-        boolean finished = process.waitFor(timeoutMs, TimeUnit.MILLISECONDS);
-        if (!finished) {
-            process.destroyForcibly();
-            process.waitFor(2, TimeUnit.SECONDS);
-        }
-        reader.join(1000);
-        int exitCode = finished ? process.exitValue() : 124;
-        String output = captured.text().trim();
-        return new JSONObject()
-                .put("ok", exitCode == 0)
-                .put("exit_code", exitCode)
-                .put("timed_out", !finished)
-                .put("output", output)
-                .put("truncated", captured.truncated)
-                .toString();
+        return ShellSessionManager.run(scratch, command, timeoutMs, maxChars);
     }
 
     private static String executeParallel(
@@ -1303,47 +1339,6 @@ final class ProjectSandbox {
         SearchState(Pattern pattern, int maxResults) {
             this.pattern = pattern;
             this.maxResults = maxResults;
-        }
-    }
-
-    private static final class CapturedOutput {
-        final int maxChars;
-        final int maxBytes;
-        final ByteArrayOutputStream output = new ByteArrayOutputStream();
-        volatile boolean truncated;
-
-        CapturedOutput(int maxChars) {
-            this.maxChars = maxChars;
-            this.maxBytes = Math.min(MAX_WRITE_BYTES, Math.max(4096, maxChars * 4));
-        }
-
-        void read(InputStream input) {
-            try (InputStream stream = input) {
-                byte[] buffer = new byte[8192];
-                int read;
-                while ((read = stream.read(buffer)) != -1) {
-                    int remaining = maxBytes - output.size();
-                    if (remaining <= 0) {
-                        truncated = true;
-                        continue;
-                    }
-                    int count = Math.min(read, remaining);
-                    output.write(buffer, 0, count);
-                    if (count < read) {
-                        truncated = true;
-                    }
-                }
-            } catch (IOException ignored) {
-            }
-        }
-
-        String text() {
-            String value = new String(output.toByteArray(), StandardCharsets.UTF_8);
-            if (value.length() > maxChars) {
-                truncated = true;
-                return value.substring(0, maxChars);
-            }
-            return value;
         }
     }
 

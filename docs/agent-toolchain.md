@@ -19,10 +19,14 @@ project tree:
 - `search_files`
 - `view_image`
 
+`view_image` returns image metadata and can include a bounded base64 data URL when the model asks
+for it.
+
 General tools:
 
-- `exec_command` runs in an app-private scratch directory. It cannot access SAF project paths,
-  so project edits must use `apply_patch` or the file tools.
+- `exec_command` runs in an app-private scratch directory. Long-running commands return a
+  session id; `write_stdin` continues or polls them and `close_session` terminates them. The
+  shell cannot access SAF project paths, so project edits must use `apply_patch` or file tools.
 - `web_search` uses an HTTPS RSS search endpoint and returns bounded titles, URLs, and snippets.
 - `fetch_url` fetches bounded HTTPS text content.
 - `update_plan` tracks a user-visible task plan.
