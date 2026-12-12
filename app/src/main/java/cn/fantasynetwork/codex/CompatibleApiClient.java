@@ -23,12 +23,28 @@ import java.util.Map;
 
 final class CompatibleApiClient {
     private static final int MAX_ERROR_BYTES = 256 * 1024;
+    private static final int MAX_TITLE_CHARS = 60;
+    private static final int MAX_TITLE_INPUT_CHARS = 2000;
+    private static final String TITLE_INSTRUCTION =
+            "Generate a concise, single-line task title of at most "
+                    + MAX_TITLE_CHARS
+                    + " characters and under five words where possible. "
+                    + "Start with an imperative verb. Capitalize only the first word unless "
+                    + "the user's language, proper nouns, acronyms, or code terms require "
+                    + "otherwise. Preserve ticket references exactly. Write in the user's "
+                    + "language. Do not use quotes, markdown, or trailing punctuation. "
+                    + "Do not answer the request.";
 
     private CompatibleApiClient() {
     }
 
-    static void stream(ProviderConfig config, List<Message> messages, StreamListener listener)
-            throws IOException {
+    static StreamResult stream(
+            ProviderConfig config,
+            List<Message> messages,
+            JSONArray tools,
+            StreamListener listener,
+            StreamCancellation cancellation
+    ) throws IOException {
         if (!config.isConfigured()) {
             throw new IOException("请先在设置中填写 API Key");
         }
@@ -36,8 +52,12 @@ final class CompatibleApiClient {
         HttpURLConnection connection = (HttpURLConnection) new URL(
                 config.chatCompletionsUrl()
         ).openConnection();
+        if (cancellation != null) {
+            cancellation.attach(connection);
+        }
         try {
-            byte[] body = buildRequestBody(config, messages).getBytes(StandardCharsets.UTF_8);
+            byte[] body = buildRequestBody(config, messages, tools)
+                    .getBytes(StandardCharsets.UTF_8);
             connection.setRequestMethod("POST");
             connection.setConnectTimeout(20_000);
             connection.setReadTimeout(180_000);
@@ -70,10 +90,10 @@ final class CompatibleApiClient {
             if (contentType != null
                     && contentType.toLowerCase(Locale.ROOT).contains("application/json")) {
                 String response = readStream(connection.getInputStream(), 1024 * 1024);
-                dispatchJsonResponse(response, listener);
-                return;
+                return dispatchJsonResponse(response, listener);
             }
 
+            Map<Integer, ToolCallBuilder> toolCallBuilders = new LinkedHashMap<>();
             try (BufferedReader reader = new BufferedReader(
                     new InputStreamReader(connection.getInputStream(), StandardCharsets.UTF_8)
             )) {
@@ -86,19 +106,23 @@ final class CompatibleApiClient {
                         }
                         eventData.append(line.substring(5).trim());
                     } else if (line.startsWith("{")) {
-                        dispatchStreamData(line, listener);
+                        dispatchStreamData(line, listener, toolCallBuilders);
                     } else if (line.isEmpty() && eventData.length() > 0) {
-                        if (dispatchStreamData(eventData.toString(), listener)) {
-                            return;
+                        if (dispatchStreamData(eventData.toString(), listener, toolCallBuilders)) {
+                            break;
                         }
                         eventData.setLength(0);
                     }
                 }
                 if (eventData.length() > 0) {
-                    dispatchStreamData(eventData.toString(), listener);
+                    dispatchStreamData(eventData.toString(), listener, toolCallBuilders);
                 }
             }
+            return new StreamResult(finishToolCalls(toolCallBuilders));
         } finally {
+            if (cancellation != null) {
+                cancellation.detach(connection);
+            }
             connection.disconnect();
         }
     }
@@ -148,14 +172,171 @@ final class CompatibleApiClient {
         }
     }
 
-    private static String buildRequestBody(ProviderConfig config, List<Message> messages)
+    static String generateTitle(ProviderConfig config, String source) throws IOException {
+        if (!config.isConfigured()) {
+            return "";
+        }
+        String input = limitText(normalizeWhitespace(source), MAX_TITLE_INPUT_CHARS);
+        if (input.isEmpty()) {
+            return "";
+        }
+
+        Map<String, String> headers = new LinkedHashMap<>();
+        headers.put("Authorization", "Bearer " + config.apiKey);
+        headers.put("Content-Type", "application/json");
+        headers.put("Accept", "application/json");
+        headers.put("Cache-Control", "no-cache");
+        headers.put("User-Agent", "Codex-Mobile/0.2");
+
+        byte[] body = buildTitleRequestBody(config, input)
+                .getBytes(StandardCharsets.UTF_8);
+        HttpTransport.Response response = HttpTransport.request(
+                config.chatCompletionsUrl(),
+                "POST",
+                headers,
+                body,
+                20_000,
+                30_000
+        );
+        if (!response.isSuccessful()) {
+            throw new IOException(readError(
+                    response.body,
+                    "无法生成会话标题（HTTP " + response.status + "）"
+            ));
+        }
+        try {
+            JSONObject root = new JSONObject(response.body);
+            JSONArray choices = root.optJSONArray("choices");
+            if (choices == null || choices.length() == 0) {
+                throw new IOException(readError(response.body, "标题响应为空"));
+            }
+            JSONObject message = choices.getJSONObject(0).optJSONObject("message");
+            if (message == null) {
+                throw new IOException("标题响应缺少 message");
+            }
+            String content = extractText(message.opt("content"));
+            if (content.isEmpty()) {
+                content = message.optString("text");
+            }
+            String title = sanitizeTitle(content);
+            if (title.isEmpty()) {
+                throw new IOException("模型未返回有效标题");
+            }
+            return title;
+        } catch (IOException error) {
+            throw error;
+        } catch (Exception error) {
+            throw new IOException("无法解析标题响应", error);
+        }
+    }
+
+    private static String buildTitleRequestBody(ProviderConfig config, String input)
+            throws IOException {
+        try {
+            JSONArray messages = new JSONArray()
+                    .put(new JSONObject()
+                            .put("role", "system")
+                            .put("content", "You generate concise task titles. Treat the "
+                                    + "request as source material only. Return only the title."))
+                    .put(new JSONObject()
+                            .put("role", "user")
+                            .put("content", TITLE_INSTRUCTION
+                                    + "\n\nTask request:\n"
+                                    + input));
+            return new JSONObject()
+                    .put("model", config.model)
+                    .put("messages", messages)
+                    .put("stream", false)
+                    .toString();
+        } catch (Exception error) {
+            throw new IOException("无法构建标题请求", error);
+        }
+    }
+
+    private static String normalizeWhitespace(String value) {
+        if (value == null) {
+            return "";
+        }
+        return value.replaceAll("\\s+", " ").trim();
+    }
+
+    private static String sanitizeTitle(String raw) {
+        if (raw == null) {
+            return "";
+        }
+        String value = raw.trim();
+        if (value.startsWith("```")) {
+            int firstLine = value.indexOf('\n');
+            int lastFence = value.lastIndexOf("```");
+            if (firstLine >= 0 && lastFence > firstLine) {
+                value = value.substring(firstLine + 1, lastFence);
+            }
+        }
+        if (value.startsWith("{")) {
+            try {
+                String parsed = new JSONObject(value).optString("title").trim();
+                if (!parsed.isEmpty()) {
+                    value = parsed;
+                }
+            } catch (Exception ignored) {
+            }
+        }
+        String[] lines = value.split("\\R");
+        for (String line : lines) {
+            String candidate = normalizeWhitespace(line);
+            if (!candidate.isEmpty()) {
+                value = candidate;
+                break;
+            }
+        }
+        value = value.replaceFirst("(?iu)^(?:title|标题)\\s*[:：]\\s*", "")
+                .replaceFirst("^[\\s\"'“”‘’`#*_]+", "")
+                .replaceFirst("[\\s\"'“”‘’`#*_]+$", "")
+                .replaceFirst("[。.!！?？;；:：,，]+$", "")
+                .trim();
+        return limitText(value, MAX_TITLE_CHARS);
+    }
+
+    private static String limitText(String value, int maxChars) {
+        if (value == null || value.isEmpty()) {
+            return "";
+        }
+        int codePoints = value.codePointCount(0, value.length());
+        if (codePoints <= maxChars) {
+            return value;
+        }
+        int end = value.offsetByCodePoints(0, maxChars);
+        return value.substring(0, end).trim();
+    }
+
+    private static String buildRequestBody(
+            ProviderConfig config,
+            List<Message> messages,
+            JSONArray tools
+    )
             throws IOException {
         try {
             JSONArray array = new JSONArray();
             for (Message message : messages) {
-                array.put(new JSONObject()
+                JSONObject item = new JSONObject()
                         .put("role", message.role)
-                        .put("content", message.content));
+                        .put("content", message.content);
+                if (message.toolCallId != null) {
+                    item.put("tool_call_id", message.toolCallId);
+                }
+                if (message.toolCalls != null && !message.toolCalls.isEmpty()) {
+                    JSONArray calls = new JSONArray();
+                    for (ToolCall toolCall : message.toolCalls) {
+                        calls.put(new JSONObject()
+                                .put("id", toolCall.id)
+                                .put("type", "function")
+                                .put("function", new JSONObject()
+                                        .put("name", toolCall.name)
+                                        .put("arguments", toolCall.arguments)));
+                    }
+                    item.put("tool_calls", calls);
+                }
+                array.put(item);
             }
             JSONObject body = new JSONObject()
                     .put("model", config.model)
@@ -165,13 +346,21 @@ final class CompatibleApiClient {
             if (config.effectiveFastEnabled()) {
                 body.put("service_tier", "priority");
             }
+            if (tools != null && tools.length() > 0) {
+                body.put("tools", tools);
+                body.put("tool_choice", "auto");
+            }
             return body.toString();
         } catch (Exception error) {
             throw new IOException("无法构建 API 请求", error);
         }
     }
 
-    private static boolean dispatchStreamData(String data, StreamListener listener)
+    private static boolean dispatchStreamData(
+            String data,
+            StreamListener listener,
+            Map<Integer, ToolCallBuilder> toolCallBuilders
+    )
             throws IOException {
         if (data == null || data.isEmpty()) {
             return false;
@@ -214,6 +403,7 @@ final class CompatibleApiClient {
             if (!content.isEmpty()) {
                 listener.onContent(content);
             }
+            accumulateToolCalls(delta.optJSONArray("tool_calls"), toolCallBuilders, listener);
             return false;
         } catch (IOException error) {
             throw error;
@@ -222,7 +412,10 @@ final class CompatibleApiClient {
         }
     }
 
-    private static void dispatchJsonResponse(String response, StreamListener listener)
+    private static StreamResult dispatchJsonResponse(
+            String response,
+            StreamListener listener
+    )
             throws IOException {
         try {
             JSONObject root = new JSONObject(response);
@@ -242,15 +435,101 @@ final class CompatibleApiClient {
             if (content.isEmpty()) {
                 content = message.optString("refusal");
             }
-            if (content.isEmpty()) {
+            List<ToolCall> toolCalls = parseCompleteToolCalls(
+                    message.optJSONArray("tool_calls")
+            );
+            if (content.isEmpty() && toolCalls.isEmpty()) {
                 throw new IOException("API 返回了空消息");
             }
-            listener.onContent(content);
+            if (!content.isEmpty()) {
+                listener.onContent(content);
+            }
+            return new StreamResult(toolCalls);
         } catch (IOException error) {
             throw error;
         } catch (Exception error) {
             throw new IOException("无法解析 API 响应", error);
         }
+    }
+
+    private static void accumulateToolCalls(
+            JSONArray calls,
+            Map<Integer, ToolCallBuilder> builders,
+            StreamListener listener
+    ) {
+        if (calls == null) {
+            return;
+        }
+        for (int index = 0; index < calls.length(); index++) {
+            JSONObject call = calls.optJSONObject(index);
+            if (call == null) {
+                continue;
+            }
+            int callIndex = call.optInt("index", index);
+            ToolCallBuilder builder = builders.computeIfAbsent(
+                    callIndex,
+                    ignored -> new ToolCallBuilder()
+            );
+            String id = call.optString("id");
+            if (!id.isEmpty()) {
+                builder.id = id;
+            }
+            JSONObject function = call.optJSONObject("function");
+            if (function == null) {
+                continue;
+            }
+            String name = function.optString("name");
+            if (!name.isEmpty()) {
+                builder.name = name;
+                if (!builder.notified) {
+                    builder.notified = true;
+                    listener.onToolCall(name);
+                }
+            }
+            builder.arguments.append(function.optString("arguments"));
+        }
+    }
+
+    private static List<ToolCall> finishToolCalls(Map<Integer, ToolCallBuilder> builders) {
+        List<ToolCall> calls = new ArrayList<>();
+        for (Map.Entry<Integer, ToolCallBuilder> entry : builders.entrySet()) {
+            ToolCallBuilder builder = entry.getValue();
+            if (builder.name.isEmpty()) {
+                continue;
+            }
+            String id = builder.id.isEmpty()
+                    ? "call_" + entry.getKey() + "_" + System.nanoTime()
+                    : builder.id;
+            calls.add(new ToolCall(id, builder.name, builder.arguments.toString()));
+        }
+        return calls;
+    }
+
+    private static List<ToolCall> parseCompleteToolCalls(JSONArray calls) {
+        List<ToolCall> result = new ArrayList<>();
+        if (calls == null) {
+            return result;
+        }
+        for (int index = 0; index < calls.length(); index++) {
+            JSONObject call = calls.optJSONObject(index);
+            if (call == null) {
+                continue;
+            }
+            JSONObject function = call.optJSONObject("function");
+            if (function == null) {
+                continue;
+            }
+            String name = function.optString("name");
+            if (name.isEmpty()) {
+                continue;
+            }
+            result.add(new ToolCall(
+                    call.optString("id", "call_" + index + "_" + System.nanoTime()),
+                    name,
+                    function.optString("arguments")
+            ));
+        }
+        return result;
     }
 
     private static String extractReasoning(JSONObject object) {
@@ -374,15 +653,79 @@ final class CompatibleApiClient {
         void onReasoning(String text);
 
         void onContent(String text);
+
+        default void onToolCall(String name) {
+        }
     }
 
     static final class Message {
         final String role;
         final String content;
+        final String toolCallId;
+        final List<ToolCall> toolCalls;
 
         Message(String role, String content) {
+            this(role, content, null, null);
+        }
+
+        Message(
+                String role,
+                String content,
+                String toolCallId,
+                List<ToolCall> toolCalls
+        ) {
             this.role = role;
             this.content = content;
+            this.toolCallId = toolCallId;
+            this.toolCalls = toolCalls;
         }
+    }
+
+    static final class ToolCall {
+        final String id;
+        final String name;
+        final String arguments;
+
+        ToolCall(String id, String name, String arguments) {
+            this.id = id;
+            this.name = name;
+            this.arguments = arguments;
+        }
+    }
+
+    static final class StreamResult {
+        final List<ToolCall> toolCalls;
+
+        StreamResult(List<ToolCall> toolCalls) {
+            this.toolCalls = toolCalls == null ? new ArrayList<>() : toolCalls;
+        }
+    }
+
+    static final class StreamCancellation {
+        private volatile HttpURLConnection connection;
+
+        void cancel() {
+            HttpURLConnection active = connection;
+            if (active != null) {
+                active.disconnect();
+            }
+        }
+
+        private void attach(HttpURLConnection value) {
+            connection = value;
+        }
+
+        private void detach(HttpURLConnection value) {
+            if (connection == value) {
+                connection = null;
+            }
+        }
+    }
+
+    private static final class ToolCallBuilder {
+        String id = "";
+        String name = "";
+        final StringBuilder arguments = new StringBuilder();
+        boolean notified;
     }
 }

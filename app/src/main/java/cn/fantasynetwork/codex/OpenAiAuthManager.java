@@ -314,10 +314,18 @@ final class OpenAiAuthManager {
             return;
         }
 
-        AuthSession authenticated = exchangeCode(code, verifier, redirectUri);
-        saveSession(authenticated);
-        writeHtml(socket.getOutputStream(), 200, successPage());
-        emit(listener -> listener.onLoginSucceeded(authenticated));
+        try {
+            AuthSession authenticated = exchangeCode(code, verifier, redirectUri);
+            saveSession(authenticated);
+            writeHtml(socket.getOutputStream(), 200, successPage());
+            emit(listener -> listener.onLoginSucceeded(authenticated));
+        } catch (Exception exchangeError) {
+            String message = exchangeError.getMessage() == null
+                    ? "登录授权码交换失败"
+                    : exchangeError.getMessage();
+            writeHtml(socket.getOutputStream(), 502, errorPage(message));
+            fail(message);
+        }
     }
 
     private AuthSession exchangeCode(

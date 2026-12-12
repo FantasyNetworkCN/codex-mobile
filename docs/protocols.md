@@ -26,3 +26,22 @@ Usage requests use the OAuth bearer token and `chatgpt-account-id` header. Reset
 - Chat: `POST /v1/chat/completions` with `stream: true`
 
 Fast maps to `service_tier: "priority"`. Reasoning effort is sent as `reasoning_effort`. SSE deltas can expose reasoning through `reasoning_content`, `reasoning`, or `thinking`; these are rendered separately from the final answer.
+
+## Conversation Titles
+
+- The first user message immediately creates a bounded provisional title.
+- A separate non-streaming `POST /v1/chat/completions` request asks the selected model for a single-line title in the user's language.
+- The generated title replaces the provisional title only while the stored title is unchanged, matching the official client's `onlyIfUntitled`/`expectedTitle` protection.
+- Title generation runs on a separate single-thread executor so it never delays the first streamed response.
+
+## Agent Chat Loop
+
+- The chat request sends the official Codex GPT-5 base instructions plus Android environment,
+  project, sandbox, date, timezone, and root `AGENTS.md` context.
+- Function tools are sent through the compatible provider's `tools` field.
+- Streamed function-call fragments are accumulated by tool-call index, executed, and returned as
+  `role: tool` messages before the next model round.
+- The agent loop allows up to 24 tool/response rounds and stops when the model returns a final
+  response without tool calls.
+- Read-only calls can be grouped through `multi_tool_use_parallel`; mutations and user prompts are
+  rejected inside that wrapper.

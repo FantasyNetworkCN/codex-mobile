@@ -57,3 +57,12 @@ Base colors come from the local Codex theme variables and the reference screensh
 - Composer surface: `#363636`
 - Primary text: `#F2F2F2`
 - Accent orange: `#E25507`
+
+## Agent Instructions
+
+The complete GPT-5 base prompt is extracted from the model catalog embedded in the local GUI
+app-server binary:
+
+- Source: `/usr/lib/chatgpt/resources/codex`
+- Output: `app/src/main/assets/prompts/codex_base_instructions.txt`
+- SHA-256: `2351631dfc5644dc5a45eaaca4139475bd02810ee6cb792d058b551559b3242e`
