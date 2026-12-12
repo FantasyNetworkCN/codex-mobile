@@ -17,4 +17,7 @@
     <color name="codex_send_disabled">#414141</color>
     <color name="codex_send_enabled">#F2F2F2</color>
     <color name="codex_scrim">#66000000</color>
+    <color name="codex_sheet">#202020</color>
+    <color name="codex_danger">#F07A7A</color>
+    <color name="codex_model_picker_blue">#0A84FF</color>
 </resources>

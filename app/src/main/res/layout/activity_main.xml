@@ -242,6 +242,7 @@
                         android:layout_weight="1" />
 
                     <TextView
+                        android:id="@+id/model_name_text"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:ellipsize="end"
@@ -251,6 +252,7 @@
                         android:textSize="11sp" />
 
                     <TextView
+                        android:id="@+id/model_effort_text"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_marginStart="5dp"
@@ -259,6 +261,16 @@
                         android:textSize="11sp" />
 
                     <ImageView
+                        android:id="@+id/model_fast_indicator"
+                        android:layout_width="12dp"
+                        android:layout_height="12dp"
+                        android:layout_marginStart="3dp"
+                        android:contentDescription="@string/fast_mode"
+                        android:src="@drawable/ic_fast_lightning"
+                        android:visibility="gone" />
+
+                    <ImageView
+                        android:id="@+id/model_chevron"
                         android:layout_width="14dp"
                         android:layout_height="14dp"
                         android:layout_marginStart="2dp"
@@ -480,4 +492,18 @@
                 android:textSize="14sp" />
         </LinearLayout>
     </LinearLayout>
+
+    <ViewStub
+        android:id="@+id/usage_sheet_stub"
+        android:inflatedId="@+id/usage_overlay"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:layout="@layout/view_usage_overlay" />
+
+    <ViewStub
+        android:id="@+id/model_picker_stub"
+        android:inflatedId="@+id/model_picker_overlay"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:layout="@layout/view_model_picker" />
 </FrameLayout>

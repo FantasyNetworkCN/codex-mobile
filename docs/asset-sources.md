@@ -6,6 +6,7 @@ The current Android shell uses assets and design tokens extracted from the local
 
 - Source archive: `/usr/lib/chatgpt/resources/webview.asar`
 - Icon component bundle: `webview/assets/async/892570.6bc4187168.js`
+- Model picker bundle: `webview/assets/async/970561.2d4105351c.js`
 - Theme stylesheet: `webview/assets/c151bc2552a4.css`
 
 ## Icons
@@ -26,6 +27,16 @@ The Android vector drawables use the original path data from these local Codex c
 - `NewChatOsWindows.tsx`
 - `XCrossed.tsx`
 - `Settings.tsx`
+- Fast mode lightning icon (`FastModeToggle`, module `VgFf`)
+
+## Model Picker
+
+The homepage model picker follows the local Codex slider implementation:
+
+- Reasoning order and request values: `low`, `medium`, `high`, `xhigh`, `max`, `ultra`
+- Simplified Chinese labels from the local `zh-CN` locale: `轻度`, `中`, `高`, `极高`, `Max`, `Ultra`
+- Fast icon uses the original Codex lightning path from `970561.2d4105351c.js`
+- Slider fill, thumb scale, highest-level glow/particles, panel crossfade, and popover motion are adapted from the local model-picker CSS and runtime behavior
 
 ## Typography
 

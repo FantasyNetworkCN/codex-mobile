@@ -8,12 +8,21 @@ Codex Mobile 是面向 Android 的原生 Codex 客户端。项目目标是在移
 
 - 原生 Android 工程与最小依赖配置
 - 默认简体中文、Codex 官方深色应用壳层
-- 自适应输入区与本地消息展示
-- 项目开发约束与后续能力边界
-
-登录、五小时限额查询、重置时间展示和 API 调用将在后续独立提交中实现。当前版本不会发起任何网络请求。
+- OpenAI 官方外部浏览器 OAuth 登录与 Android Keystore 加密凭据
+- 五小时限额、每周限额、重置时间与重置次数操作
+- OpenAI 兼容 API 配置、自动模型列表与流式聊天
+- 官方模型选择浮层、推理档位、Fast 闪电开关与深度思考内容展示
 
 界面图标、Codex 标识、OpenAI Sans 字体与主题色均取自本机 Codex 客户端资源，不使用手绘替代资源。资源来源见 [docs/asset-sources.md](docs/asset-sources.md)。
+
+## 登录与 API
+
+- 官方登录使用外部系统浏览器完成，App 仅在本机回环端口 `127.0.0.1:1455/1457` 接收官方 OAuth 回调。
+- 登录成功后使用 `codex://auth/complete` 返回 App；该地址不参与 OAuth 重定向校验。
+- 兼容 API 默认 Base URL 为 `https://ai.nekocore.cn`。
+- 兼容模型列表由 `/v1/models` 自动获取，设置页不提供手动模型输入。
+- 聊天使用 SSE 流式响应；服务端返回 `reasoning_content`、`reasoning` 或 `thinking` 时显示可折叠思考过程。
+- `gpt*` 模型支持 Fast 闪电开关；推理档位按官方顺序为 `轻度 / 中 / 高 / 极高 / Max / Ultra`。
 
 ## 产品目标
 
