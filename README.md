@@ -89,12 +89,16 @@ VERSION_NAME=0.2.0 VERSION_CODE=2 ./gradlew :app:assembleRelease
 ## 自动发布
 
 仓库包含 [`.github/workflows/android-release.yml`](.github/workflows/android-release.yml)。
-推送 `v*` 标签时会自动执行单元测试、Lint、Release 构建、上传 APK 并创建 GitHub Release：
+推送到 `main` 会自动执行单元测试、Lint、Release 构建，并创建 nightly GitHub Release；
+推送 `v*` 标签时创建正式版本 Release：
 
 ```bash
 git tag v0.2.0
 git push origin v0.2.0
 ```
+
+也可以从 Actions 页面手动触发构建。nightly Release 使用 `0.1.<run-number>` 版本号，
+每次 `main` 构建都会生成一个可下载的 APK。
 
 正式签名发布需要在 GitHub Actions Secrets 中配置：
 
