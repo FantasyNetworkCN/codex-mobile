@@ -189,4 +189,36 @@
     <string name="developer_attribution">由梦幻网络开发</string>
     <string name="developer_attribution_detail">Fantasy Network · 梦幻网络</string>
     <string name="license_attribution">GNU Affero General Public License v3.0</string>
+    <string name="mcp_servers">MCP servers</string>
+    <string name="mcp_add">添加</string>
+    <string name="mcp_description">连接 STDIO 或 Streamable HTTP MCP 服务，并允许 Agent 发现和调用其工具。</string>
+    <string name="mcp_empty">尚未配置 MCP 服务</string>
+    <string name="mcp_stdio">STDIO</string>
+    <string name="mcp_http">Streamable HTTP</string>
+    <string name="mcp_enabled">已启用</string>
+    <string name="mcp_disabled">已停用</string>
+    <string name="mcp_test">测试连接</string>
+    <string name="mcp_testing">正在连接 MCP…</string>
+    <string name="mcp_test_success">连接成功，发现 %1$d 个工具</string>
+    <string name="mcp_test_failed">连接失败：%1$s</string>
+    <string name="mcp_delete_title">删除 MCP 服务？</string>
+    <string name="mcp_delete_message">将删除“%1$s”的配置。</string>
+    <string name="mcp_name">名称</string>
+    <string name="mcp_command">启动命令</string>
+    <string name="mcp_arguments">参数（每行一个）</string>
+    <string name="mcp_environment">环境变量（KEY=VALUE，每行一个）</string>
+    <string name="mcp_environment_passthrough">环境变量透传（每行一个名称）</string>
+    <string name="mcp_working_directory">工作目录</string>
+    <string name="mcp_startup_timeout">启动超时（秒）</string>
+    <string name="mcp_url">URL</string>
+    <string name="mcp_bearer_token_env">Bearer token 环境变量</string>
+    <string name="mcp_bearer_token">Bearer token</string>
+    <string name="mcp_headers">HTTP Headers（Name: Value，每行一个）</string>
+    <string name="mcp_env_headers">环境变量 Headers（Name=ENV_VAR，每行一个）</string>
+    <string name="mcp_oauth_client_id">OAuth Client ID</string>
+    <string name="mcp_oauth_client_secret">OAuth Client Secret</string>
+    <string name="mcp_oauth_resource">OAuth Resource</string>
+    <string name="mcp_oauth_scopes">OAuth Scopes（每行一个）</string>
+    <string name="mcp_invalid">请填写名称和有效的启动命令或 URL</string>
+    <string name="mcp_tool_approval">工具审批（tool=approve/never，每行一个）</string>
 </resources>

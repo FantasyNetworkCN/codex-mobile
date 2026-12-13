@@ -1694,10 +1694,14 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
             String continuationPrompt
     ) throws Exception {
         AttachmentContent.prepareMessages(this, conversation);
+        McpManager.ToolSet mcpTools = McpManager.discover(this);
         List<CompatibleApiClient.Message> requestMessages = new ArrayList<>();
         requestMessages.add(new CompatibleApiClient.Message(
                 "system",
                 agentSystemPrompt(config, project, mode)
+                        + (mcpTools.instructions.isEmpty()
+                        ? ""
+                        : "\n\n" + McpManager.instructions(mcpTools))
         ));
         requestMessages.add(new CompatibleApiClient.Message(
                 "user",
@@ -1715,6 +1719,16 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
                 planMode,
                 threadGoal != null && threadGoal.isActive()
         );
+        JSONArray mcpDefinitions = mcpTools.definitionsJson();
+        for (int index = 0; index < mcpDefinitions.length(); index++) {
+            JSONObject definition = mcpDefinitions.optJSONObject(index);
+            JSONObject function = definition == null
+                    ? null : definition.optJSONObject("function");
+            String name = function == null ? "" : function.optString("name");
+            if (!planMode || mcpTools.readOnlyNames.contains(name)) {
+                tools.put(definition);
+            }
+        }
 
         for (int round = 0; round < MAX_AGENT_ROUNDS; round++) {
             if (streamStopRequested) {
@@ -1792,6 +1806,28 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
                     output = handleUpdateGoal(call);
                 } else if ("request_user_input".equals(call.name)) {
                     output = requestUserInput(call);
+                } else if (McpManager.isMcpTool(call.name)) {
+                    McpManager.Binding binding = mcpTools.bindings.get(call.name);
+                    if (binding == null) {
+                        output = ProjectSandbox.denied("MCP 工具不可用");
+                    } else if (binding.requiresApproval
+                            && !requestToolApproval(call, project)) {
+                        output = ProjectSandbox.denied("用户拒绝了这个 MCP 工具调用");
+                    } else {
+                        try {
+                            output = McpClient.call(
+                                    binding.server,
+                                    binding.toolName,
+                                    new JSONObject(call.arguments)
+                            );
+                        } catch (Exception error) {
+                            output = ProjectSandbox.denied(
+                                    error.getMessage() == null
+                                            ? "MCP 工具调用失败"
+                                            : error.getMessage()
+                            );
+                        }
+                    }
                 } else if (ProjectSandbox.requiresApproval(mode, call.name)
                         && !requestToolApproval(call, project)) {
                     output = ProjectSandbox.denied("用户拒绝了这个操作");
