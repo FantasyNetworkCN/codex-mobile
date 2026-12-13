@@ -6,13 +6,15 @@ import android.database.Cursor;
 import android.database.sqlite.SQLiteDatabase;
 import android.database.sqlite.SQLiteOpenHelper;
 
+import org.json.JSONObject;
+
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 
 final class ConversationStore extends SQLiteOpenHelper {
     private static final String DATABASE_NAME = "codex_mobile.db";
-    private static final int DATABASE_VERSION = 1;
+    private static final int DATABASE_VERSION = 2;
 
     ConversationStore(Context context) {
         super(context.getApplicationContext(), DATABASE_NAME, null, DATABASE_VERSION);
@@ -28,7 +30,8 @@ final class ConversationStore extends SQLiteOpenHelper {
                         + "model TEXT NOT NULL,"
                         + "created_at INTEGER NOT NULL,"
                         + "updated_at INTEGER NOT NULL,"
-                        + "pinned INTEGER NOT NULL DEFAULT 0"
+                        + "pinned INTEGER NOT NULL DEFAULT 0,"
+                        + "metadata TEXT NOT NULL DEFAULT '{}'"
                         + ")"
         );
         database.execSQL(
@@ -38,6 +41,7 @@ final class ConversationStore extends SQLiteOpenHelper {
                         + "role TEXT NOT NULL,"
                         + "content TEXT NOT NULL,"
                         + "reasoning TEXT,"
+                        + "metadata TEXT NOT NULL DEFAULT '{}',"
                         + "created_at INTEGER NOT NULL"
                         + ")"
         );
@@ -72,6 +76,7 @@ final class ConversationStore extends SQLiteOpenHelper {
         values.put("created_at", now);
         values.put("updated_at", now);
         values.put("pinned", 0);
+        values.put("metadata", "{}");
         getWritableDatabase().insertWithOnConflict(
                 "conversations",
                 null,
@@ -86,12 +91,23 @@ final class ConversationStore extends SQLiteOpenHelper {
             String content,
             String reasoning
     ) {
+        appendMessage(conversationId, role, content, reasoning, null);
+    }
+
+    void appendMessage(
+            String conversationId,
+            String role,
+            String content,
+            String reasoning,
+            JSONObject metadata
+    ) {
         long now = System.currentTimeMillis();
         ContentValues message = new ContentValues();
         message.put("conversation_id", conversationId);
         message.put("role", role);
         message.put("content", content);
         message.put("reasoning", reasoning);
+        message.put("metadata", metadata == null ? "{}" : metadata.toString());
         message.put("created_at", now);
         getWritableDatabase().insert("messages", null, message);
 
@@ -166,7 +182,7 @@ final class ConversationStore extends SQLiteOpenHelper {
         List<StoredMessage> result = new ArrayList<>();
         try (Cursor cursor = getReadableDatabase().query(
                 "messages",
-                new String[]{"role", "content", "reasoning"},
+                new String[]{"role", "content", "reasoning", "metadata"},
                 "conversation_id = ?",
                 new String[]{conversationId},
                 null,
@@ -177,11 +193,42 @@ final class ConversationStore extends SQLiteOpenHelper {
                 result.add(new StoredMessage(
                         cursor.getString(0),
                         cursor.getString(1),
-                        cursor.isNull(2) ? "" : cursor.getString(2)
+                        cursor.isNull(2) ? "" : cursor.getString(2),
+                        cursor.isNull(3) ? "{}" : cursor.getString(3)
                 ));
             }
         }
         return result;
+    }
+
+    JSONObject loadConversationMetadata(String conversationId) {
+        try (Cursor cursor = getReadableDatabase().query(
+                "conversations",
+                new String[]{"metadata"},
+                "id = ?",
+                new String[]{conversationId},
+                null,
+                null,
+                null,
+                "1"
+        )) {
+            if (cursor.moveToFirst()) {
+                return new JSONObject(cursor.isNull(0) ? "{}" : cursor.getString(0));
+            }
+        } catch (Exception ignored) {
+        }
+        return new JSONObject();
+    }
+
+    void updateConversationMetadata(String conversationId, JSONObject metadata) {
+        ContentValues values = new ContentValues();
+        values.put("metadata", metadata == null ? "{}" : metadata.toString());
+        getWritableDatabase().update(
+                "conversations",
+                values,
+                "id = ?",
+                new String[]{conversationId}
+        );
     }
 
     void togglePinned(String conversationId) {
@@ -274,11 +321,13 @@ final class ConversationStore extends SQLiteOpenHelper {
         final String role;
         final String content;
         final String reasoning;
+        final String metadata;
 
-        StoredMessage(String role, String content, String reasoning) {
+        StoredMessage(String role, String content, String reasoning, String metadata) {
             this.role = role;
             this.content = content;
             this.reasoning = reasoning;
+            this.metadata = metadata;
         }
     }
 }

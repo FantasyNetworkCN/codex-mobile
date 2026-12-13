@@ -320,7 +320,9 @@ final class CompatibleApiClient {
             for (Message message : messages) {
                 JSONObject item = new JSONObject()
                         .put("role", message.role)
-                        .put("content", message.content);
+                        .put("content", message.contentParts == null
+                                ? message.content
+                                : message.contentParts);
                 if (message.toolCallId != null) {
                     item.put("tool_call_id", message.toolCallId);
                 }
@@ -663,9 +665,11 @@ final class CompatibleApiClient {
         final String content;
         final String toolCallId;
         final List<ToolCall> toolCalls;
+        final List<Attachment> attachments;
+        JSONArray contentParts;
 
         Message(String role, String content) {
-            this(role, content, null, null);
+            this(role, content, null, null, null);
         }
 
         Message(
@@ -674,10 +678,21 @@ final class CompatibleApiClient {
                 String toolCallId,
                 List<ToolCall> toolCalls
         ) {
+            this(role, content, toolCallId, toolCalls, null);
+        }
+
+        Message(
+                String role,
+                String content,
+                String toolCallId,
+                List<ToolCall> toolCalls,
+                List<Attachment> attachments
+        ) {
             this.role = role;
             this.content = content;
             this.toolCallId = toolCallId;
             this.toolCalls = toolCalls;
+            this.attachments = attachments;
         }
     }
 

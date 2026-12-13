@@ -7,12 +7,14 @@ import android.app.Dialog;
 import android.content.Intent;
 import android.content.ClipData;
 import android.content.ClipboardManager;
+import android.database.Cursor;
 import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.drawable.ColorDrawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.provider.OpenableColumns;
 import android.text.Editable;
 import android.text.TextWatcher;
 import android.view.Gravity;
@@ -24,6 +26,7 @@ import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
 import android.view.animation.DecelerateInterpolator;
 import android.widget.EditText;
+import android.widget.HorizontalScrollView;
 import android.widget.ImageButton;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -53,6 +56,11 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 public final class MainActivity extends Activity implements OpenAiAuthManager.Listener {
     private static final int REQUEST_PROJECT_TREE = 2001;
+    private static final int REQUEST_ATTACH_IMAGES = 2002;
+    private static final int REQUEST_ATTACH_FILES = 2003;
+    private static final int MAX_ATTACHMENTS = 10;
+    private static final long MAX_IMAGE_ATTACHMENT_BYTES = 30L * 1024L * 1024L;
+    private static final long MAX_FILE_ATTACHMENT_BYTES = 100L * 1024L * 1024L;
     private static final int MAX_AGENT_ROUNDS = 24;
     private static final String SANDBOX_LEARN_MORE_URL =
             "https://learn.chatgpt.com/docs/sandboxing?surface=app#how-you-control-it";
@@ -68,6 +76,7 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
         return thread;
     });
     private final List<CompatibleApiClient.Message> conversation = new ArrayList<>();
+    private final List<Attachment> pendingAttachments = new ArrayList<>();
 
     private OpenAiAuthManager authManager;
     private ConversationStore conversationStore;
@@ -91,6 +100,8 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
     private ImageView modelFastIndicator;
     private TextView projectChipText;
     private TextView permissionText;
+    private HorizontalScrollView attachmentScroll;
+    private LinearLayout attachmentStrip;
     private TextView usageAccountTitle;
     private TextView usageAccountDetail;
     private LinearLayout usageLoginPanel;
@@ -220,6 +231,8 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
         modelFastIndicator = findViewById(R.id.model_fast_indicator);
         projectChipText = findViewById(R.id.project_chip_text);
         permissionText = findViewById(R.id.permission_text);
+        attachmentScroll = findViewById(R.id.attachment_scroll);
+        attachmentStrip = findViewById(R.id.attachment_strip);
     }
 
     private void bindActions() {
@@ -234,7 +247,7 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
         drawerScrim.setOnClickListener(view -> closeDrawer());
         findViewById(R.id.new_chat_button).setOnClickListener(view -> startNewChat());
         findViewById(R.id.search_button).setOnClickListener(view -> showSearchDialog());
-        findViewById(R.id.plus_button).setOnClickListener(view -> focusComposer());
+        findViewById(R.id.plus_button).setOnClickListener(view -> showComposerMenu());
         findViewById(R.id.project_chip).setOnClickListener(view -> showProjectActions());
         findViewById(R.id.computer_chip).setOnClickListener(view -> focusComposer());
         permissionText.setOnClickListener(view -> showPermissionPrompt());
@@ -279,6 +292,280 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
             return false;
         });
         updateSendButton();
+    }
+
+    private void showComposerMenu() {
+        hideKeyboard();
+        Dialog dialog = new Dialog(this);
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        LinearLayout content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        content.setPadding(dp(10), dp(10), dp(10), dp(10));
+        content.setBackgroundResource(R.drawable.bg_composer_menu);
+        content.addView(createComposerMenuRow(
+                R.drawable.ic_photo,
+                getString(R.string.add_photos),
+                getString(R.string.add_photos_description),
+                () -> {
+                    dialog.dismiss();
+                    openAttachmentPicker(true);
+                }
+        ));
+        content.addView(createComposerMenuRow(
+                R.drawable.ic_paperclip,
+                getString(R.string.attach_files),
+                getString(R.string.attach_files_description),
+                () -> {
+                    dialog.dismiss();
+                    openAttachmentPicker(false);
+                }
+        ));
+        dialog.setContentView(content);
+        dialog.setCanceledOnTouchOutside(true);
+        dialog.show();
+        Window window = dialog.getWindow();
+        if (window != null) {
+            window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+            window.setDimAmount(0.36f);
+            window.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+            WindowManager.LayoutParams params = window.getAttributes();
+            params.width = getResources().getDisplayMetrics().widthPixels - dp(32);
+            params.height = WindowManager.LayoutParams.WRAP_CONTENT;
+            params.gravity = Gravity.BOTTOM;
+            params.y = dp(82);
+            window.setAttributes(params);
+        }
+    }
+
+    private View createComposerMenuRow(
+            int iconResource,
+            String titleText,
+            String subtitleText,
+            Runnable action
+    ) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(12), dp(10), dp(12), dp(10));
+        row.setBackgroundResource(R.drawable.bg_drawer_item);
+        row.setClickable(true);
+        row.setFocusable(true);
+
+        ImageView icon = new ImageView(this);
+        icon.setImageResource(iconResource);
+        icon.setColorFilter(getColor(R.color.codex_text_primary));
+        row.addView(icon, new LinearLayout.LayoutParams(dp(22), dp(22)));
+
+        LinearLayout text = new LinearLayout(this);
+        text.setOrientation(LinearLayout.VERTICAL);
+        TextView title = new TextView(this);
+        title.setText(titleText);
+        title.setTextColor(getColor(R.color.codex_text_primary));
+        title.setTextSize(14);
+        text.addView(title);
+        TextView subtitle = new TextView(this);
+        subtitle.setText(subtitleText);
+        subtitle.setTextColor(getColor(R.color.codex_text_tertiary));
+        subtitle.setTextSize(11);
+        LinearLayout.LayoutParams subtitleParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+        );
+        subtitleParams.topMargin = dp(2);
+        text.addView(subtitle, subtitleParams);
+        LinearLayout.LayoutParams textParams = new LinearLayout.LayoutParams(
+                0,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                1f
+        );
+        textParams.leftMargin = dp(12);
+        row.addView(text, textParams);
+        row.setOnClickListener(view -> action.run());
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+        );
+        params.bottomMargin = dp(4);
+        row.setLayoutParams(params);
+        return row;
+    }
+
+    private void openAttachmentPicker(boolean images) {
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType(images ? "image/*" : "*/*");
+        intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+        intent.addFlags(
+                Intent.FLAG_GRANT_READ_URI_PERMISSION
+                        | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
+        );
+        startActivityForResult(
+                intent,
+                images ? REQUEST_ATTACH_IMAGES : REQUEST_ATTACH_FILES
+        );
+    }
+
+    private void handleAttachmentResult(Intent data) {
+        List<Uri> uris = new ArrayList<>();
+        ClipData clipData = data == null ? null : data.getClipData();
+        if (clipData != null) {
+            for (int index = 0; index < clipData.getItemCount(); index++) {
+                Uri uri = clipData.getItemAt(index).getUri();
+                if (uri != null) {
+                    uris.add(uri);
+                }
+            }
+        } else if (data != null && data.getData() != null) {
+            uris.add(data.getData());
+        }
+        if (uris.isEmpty()) {
+            return;
+        }
+        int available = MAX_ATTACHMENTS - pendingAttachments.size();
+        if (available <= 0) {
+            Toast.makeText(this, R.string.attachment_limit, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        int accepted = 0;
+        for (Uri uri : uris) {
+            if (accepted >= available) {
+                Toast.makeText(this, R.string.attachment_limit, Toast.LENGTH_SHORT).show();
+                break;
+            }
+            if (containsAttachment(uri)) {
+                continue;
+            }
+            Attachment attachment = readAttachment(uri);
+            if (attachment == null) {
+                continue;
+            }
+            long maxBytes = attachment.isImage()
+                    ? MAX_IMAGE_ATTACHMENT_BYTES
+                    : MAX_FILE_ATTACHMENT_BYTES;
+            if (attachment.size > maxBytes) {
+                Toast.makeText(this, R.string.attachment_too_large, Toast.LENGTH_SHORT).show();
+                continue;
+            }
+            try {
+                getContentResolver().takePersistableUriPermission(
+                        uri,
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION
+                );
+            } catch (SecurityException ignored) {
+            }
+            pendingAttachments.add(attachment);
+            accepted++;
+        }
+        renderPendingAttachments();
+        updateSendButton();
+    }
+
+    private boolean containsAttachment(Uri uri) {
+        for (Attachment attachment : pendingAttachments) {
+            if (attachment.uri.equals(uri)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private Attachment readAttachment(Uri uri) {
+        String name = "";
+        long size = -1L;
+        try (Cursor cursor = getContentResolver().query(
+                uri,
+                new String[]{OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE},
+                null,
+                null,
+                null
+        )) {
+            if (cursor != null && cursor.moveToFirst()) {
+                name = cursor.isNull(0) ? "" : cursor.getString(0);
+                size = cursor.isNull(1) ? -1L : cursor.getLong(1);
+            }
+        } catch (Exception ignored) {
+        }
+        String mime = getContentResolver().getType(uri);
+        if (name.isEmpty()) {
+            name = uri.getLastPathSegment();
+        }
+        if (name == null || name.isEmpty()) {
+            name = getString(R.string.attachment_unavailable);
+        }
+        if (size < 0) {
+            size = 0;
+        }
+        return new Attachment(uri, name, mime, size);
+    }
+
+    private void renderPendingAttachments() {
+        attachmentStrip.removeAllViews();
+        attachmentScroll.setVisibility(
+                pendingAttachments.isEmpty() ? View.GONE : View.VISIBLE
+        );
+        for (Attachment attachment : pendingAttachments) {
+            attachmentStrip.addView(createAttachmentTile(attachment, true));
+        }
+    }
+
+    private View createAttachmentTile(Attachment attachment, boolean removable) {
+        LinearLayout tile = new LinearLayout(this);
+        tile.setOrientation(LinearLayout.HORIZONTAL);
+        tile.setGravity(Gravity.CENTER_VERTICAL);
+        tile.setPadding(dp(8), dp(6), removable ? dp(4) : dp(8), dp(6));
+        tile.setBackgroundResource(R.drawable.bg_attachment_chip);
+
+        ImageView icon = new ImageView(this);
+        icon.setImageResource(attachment.isImage() ? R.drawable.ic_photo : R.drawable.ic_file);
+        icon.setColorFilter(getColor(R.color.codex_text_secondary));
+        tile.addView(icon, new LinearLayout.LayoutParams(dp(18), dp(18)));
+
+        TextView name = new TextView(this);
+        name.setText(attachment.name);
+        name.setTextColor(getColor(R.color.codex_text_secondary));
+        name.setTextSize(12);
+        name.setSingleLine(true);
+        name.setMaxWidth(dp(removable ? 150 : 190));
+        name.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
+        LinearLayout.LayoutParams nameParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+        );
+        nameParams.leftMargin = dp(7);
+        tile.addView(name, nameParams);
+
+        if (removable) {
+            ImageButton remove = new ImageButton(this);
+            remove.setImageResource(R.drawable.ic_close);
+            remove.setBackgroundResource(R.drawable.bg_icon_button);
+            remove.setColorFilter(getColor(R.color.codex_text_tertiary));
+            remove.setPadding(dp(5), dp(5), dp(5), dp(5));
+            remove.setContentDescription(getString(R.string.remove_attachment, attachment.name));
+            remove.setOnClickListener(view -> {
+                pendingAttachments.remove(attachment);
+                renderPendingAttachments();
+                updateSendButton();
+            });
+            LinearLayout.LayoutParams removeParams = new LinearLayout.LayoutParams(
+                    dp(26),
+                    dp(26)
+            );
+            removeParams.leftMargin = dp(3);
+            tile.addView(remove, removeParams);
+        }
+
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+        );
+        params.rightMargin = dp(6);
+        tile.setLayoutParams(params);
+        return tile;
+    }
+
+    private void clearPendingAttachments() {
+        pendingAttachments.clear();
+        renderPendingAttachments();
     }
 
     private void refreshConversationLists() {
@@ -419,8 +706,15 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
         messageList.removeAllViews();
         for (ConversationStore.StoredMessage message : stored) {
             if ("user".equals(message.role)) {
-                addUserMessage(message.content);
-                conversation.add(new CompatibleApiClient.Message("user", message.content));
+                List<Attachment> attachments = attachmentsFromMetadata(message.metadata);
+                addUserMessage(message.content, attachments);
+                conversation.add(new CompatibleApiClient.Message(
+                        "user",
+                        message.content,
+                        null,
+                        null,
+                        attachments
+                ));
             } else if ("assistant".equals(message.role)) {
                 addStoredAssistantMessage(message.content, message.reasoning);
                 if (!message.content.isEmpty()) {
@@ -505,7 +799,8 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
             return;
         }
         boolean canSend = !sendingMessage
-                && !promptInput.getText().toString().trim().isEmpty();
+                && (!promptInput.getText().toString().trim().isEmpty()
+                || !pendingAttachments.isEmpty());
         sendButton.setEnabled(canSend);
         sendButton.setAlpha(1f);
         sendButton.setContentDescription(getString(R.string.send));
@@ -716,6 +1011,10 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
                         Toast.LENGTH_SHORT
                 ).show();
             }
+        } else if ((requestCode == REQUEST_ATTACH_IMAGES
+                || requestCode == REQUEST_ATTACH_FILES)
+                && resultCode == RESULT_OK) {
+            handleAttachmentResult(data);
         }
     }
 
@@ -804,27 +1103,38 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
             return;
         }
         String message = promptInput.getText().toString().trim();
-        if (message.isEmpty()) {
+        List<Attachment> attachments = new ArrayList<>(pendingAttachments);
+        if (message.isEmpty() && attachments.isEmpty()) {
             return;
         }
 
         emptyState.setVisibility(View.GONE);
         conversationScroll.setVisibility(View.VISIBLE);
-        addUserMessage(message);
-        conversation.add(new CompatibleApiClient.Message("user", message));
+        addUserMessage(message, attachments);
+        conversation.add(new CompatibleApiClient.Message(
+                "user",
+                message,
+                null,
+                null,
+                attachments
+        ));
         promptInput.setText("");
+        clearPendingAttachments();
         scrollToBottom();
 
         ProviderConfig config = ProviderConfig.load(this);
         boolean newConversation = currentConversationId == null;
+        String titleSource = message.isEmpty()
+                ? Attachment.summary(attachments)
+                : message;
         String provisionalTitle = newConversation
-                ? ConversationStore.titleFrom(message)
+                ? ConversationStore.titleFrom(titleSource)
                 : "";
         if (currentConversationId == null) {
             currentConversationId = ConversationStore.newConversationId();
             conversationStore.createConversation(
                     currentConversationId,
-                    message,
+                    titleSource,
                     config.model
             );
         }
@@ -832,7 +1142,8 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
                 currentConversationId,
                 "user",
                 message,
-                null
+                null,
+                messageMetadata(attachments)
         );
         refreshConversationLists();
         if (!config.isConfigured()) {
@@ -843,7 +1154,7 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
             scheduleTitleGeneration(
                     currentConversationId,
                     provisionalTitle,
-                    message,
+                    titleSource,
                     config
             );
         }
@@ -888,6 +1199,7 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
             int generation,
             AssistantStreamView assistantView
     ) throws Exception {
+        AttachmentContent.prepareMessages(this, conversation);
         List<CompatibleApiClient.Message> requestMessages = new ArrayList<>();
         requestMessages.add(new CompatibleApiClient.Message(
                 "system",
@@ -1003,6 +1315,42 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
                 // Keep the immediate provisional title when metadata generation fails.
             }
         });
+    }
+
+    private JSONObject messageMetadata(List<Attachment> attachments) {
+        if (attachments == null || attachments.isEmpty()) {
+            return null;
+        }
+        JSONArray values = new JSONArray();
+        for (Attachment attachment : attachments) {
+            values.put(attachment.toJson());
+        }
+        try {
+            return new JSONObject().put("attachments", values);
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
+    private List<Attachment> attachmentsFromMetadata(String rawMetadata) {
+        List<Attachment> result = new ArrayList<>();
+        if (rawMetadata == null || rawMetadata.isEmpty()) {
+            return result;
+        }
+        try {
+            JSONArray values = new JSONObject(rawMetadata).optJSONArray("attachments");
+            if (values == null) {
+                return result;
+            }
+            for (int index = 0; index < values.length(); index++) {
+                Attachment attachment = Attachment.fromJson(values.optJSONObject(index));
+                if (attachment != null) {
+                    result.add(attachment);
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return result;
     }
 
     private boolean requestToolApproval(
@@ -1440,22 +1788,47 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
         scheduleScroll();
     }
 
-    private void addUserMessage(String message) {
-        TextView bubble = new TextView(this);
-        bubble.setText(message);
-        bubble.setTextColor(getColor(R.color.codex_text_primary));
-        bubble.setTextSize(15);
-        bubble.setLineSpacing(dp(3), 1f);
-        bubble.setBackgroundResource(R.drawable.bg_message_user);
-        bubble.setTextIsSelectable(true);
-        bubble.setOnLongClickListener(view -> {
-            copyToClipboard(message);
-            return true;
-        });
+    private void addUserMessage(String message, List<Attachment> attachments) {
+        LinearLayout wrapper = new LinearLayout(this);
+        wrapper.setOrientation(LinearLayout.VERTICAL);
+        wrapper.setGravity(Gravity.END);
 
-        int horizontalPadding = dp(14);
-        bubble.setPadding(horizontalPadding, dp(10), horizontalPadding, dp(10));
-        bubble.setMaxWidth((int) (getResources().getDisplayMetrics().widthPixels * 0.84f));
+        TextView bubble = new TextView(this);
+        if (message != null && !message.isEmpty()) {
+            bubble.setText(message);
+            bubble.setTextColor(getColor(R.color.codex_text_primary));
+            bubble.setTextSize(15);
+            bubble.setLineSpacing(dp(3), 1f);
+            bubble.setBackgroundResource(R.drawable.bg_message_user);
+            bubble.setTextIsSelectable(true);
+            bubble.setOnLongClickListener(view -> {
+                copyToClipboard(message);
+                return true;
+            });
+
+            int horizontalPadding = dp(14);
+            bubble.setPadding(horizontalPadding, dp(10), horizontalPadding, dp(10));
+            bubble.setMaxWidth((int) (getResources().getDisplayMetrics().widthPixels * 0.84f));
+            wrapper.addView(bubble);
+        }
+        if (attachments != null && !attachments.isEmpty()) {
+            HorizontalScrollView scroll = new HorizontalScrollView(this);
+            scroll.setHorizontalScrollBarEnabled(false);
+            scroll.setClipToPadding(false);
+            LinearLayout strip = new LinearLayout(this);
+            strip.setOrientation(LinearLayout.HORIZONTAL);
+            for (Attachment attachment : attachments) {
+                strip.addView(createAttachmentTile(attachment, false));
+            }
+            scroll.addView(strip);
+            LinearLayout.LayoutParams scrollParams = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+            );
+            scrollParams.gravity = Gravity.END;
+            scrollParams.topMargin = message == null || message.isEmpty() ? 0 : dp(4);
+            wrapper.addView(scroll, scrollParams);
+        }
 
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
@@ -1463,7 +1836,7 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
         );
         params.gravity = Gravity.END;
         params.setMargins(0, dp(8), 0, dp(8));
-        messageList.addView(bubble, params);
+        messageList.addView(wrapper, params);
     }
 
     private TextView addStaticAssistantMessage(String message, boolean pending) {
@@ -1613,6 +1986,7 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
         currentConversationId = null;
         conversation.clear();
         messageList.removeAllViews();
+        clearPendingAttachments();
         conversationScroll.setVisibility(View.GONE);
         emptyState.setVisibility(View.VISIBLE);
         promptInput.setText("");

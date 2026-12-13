@@ -118,4 +118,16 @@
     <string name="request_user_input">需要你的确认</string>
     <string name="other_answer">其他（手动输入）</string>
     <string name="submit">提交</string>
+    <string name="add_photos">添加照片</string>
+    <string name="attach_files">附加文件和文件夹</string>
+    <string name="add_photos_and_files">添加照片和文件</string>
+    <string name="add_photos_description">从设备选择图像</string>
+    <string name="attach_files_description">从设备选择文件</string>
+    <string name="attachment_limit">最多可附加 10 个文件</string>
+    <string name="attachment_too_large">附件过大，请选择较小的文件</string>
+    <string name="attachment_unavailable">无法读取这个附件</string>
+    <string name="attachment_preparing">正在准备附件…</string>
+    <string name="remove_attachment">移除 %1$s</string>
+    <string name="attachments_count">%1$d 个附件</string>
+    <string name="attachment_only_message">已附加文件</string>
 </resources>

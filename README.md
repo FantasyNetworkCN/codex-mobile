@@ -11,6 +11,7 @@ Codex Mobile 是面向 Android 的原生 Codex 客户端。项目目标是在移
 - OpenAI 官方外部浏览器 OAuth 登录与 Android Keystore 加密凭据
 - 五小时限额、每周限额、重置时间与重置次数操作
 - OpenAI 兼容 API 配置、自动模型列表与流式聊天
+- 输入器附件菜单、图片/文本/PDF/文件选择与多模态请求
 - 官方模型选择浮层、推理档位、Fast 闪电开关与深度思考内容展示
 - 官方 GPT-5 完整基础提示词、项目 `AGENTS.md` 与 Android 环境提示词
 - Codex 风格工具链：SAF 文件工具、`apply_patch`、搜索、可续写命令会话、
