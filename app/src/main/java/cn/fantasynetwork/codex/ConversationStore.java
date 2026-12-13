@@ -220,6 +220,33 @@ final class ConversationStore extends SQLiteOpenHelper {
         return new JSONObject();
     }
 
+    ConversationSummary loadConversation(String conversationId) {
+        try (Cursor cursor = getReadableDatabase().query(
+                "conversations",
+                new String[]{"id", "title", "preview", "model", "updated_at", "pinned"},
+                "id = ?",
+                new String[]{conversationId},
+                null,
+                null,
+                null,
+                "1"
+        )) {
+            return cursor.moveToFirst() ? readSummary(cursor) : null;
+        }
+    }
+
+    void updateTitle(String conversationId, String title) {
+        String normalized = normalizedTitle(title);
+        if (normalized.isEmpty()) {
+            return;
+        }
+        ContentValues values = new ContentValues();
+        values.put("title", normalized);
+        getWritableDatabase().update(
+                "conversations", values, "id = ?", new String[]{conversationId}
+        );
+    }
+
     void updateConversationMetadata(String conversationId, JSONObject metadata) {
         ContentValues values = new ContentValues();
         values.put("metadata", metadata == null ? "{}" : metadata.toString());

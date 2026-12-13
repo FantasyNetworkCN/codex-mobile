@@ -169,4 +169,6 @@
     <string name="plan_completed">已完成</string>
     <string name="model_switched">模型已从 %1$s 更改为 %2$s</string>
     <string name="model_switch_save_failed">无法保存模型切换记录</string>
+    <string name="rename_chat">重命名会话</string>
+    <string name="save">保存</string>
 </resources>

@@ -101,6 +101,7 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
     private TextView modelNameText;
     private TextView modelEffortText;
     private ImageView modelFastIndicator;
+    private TextView conversationTitle;
     private TextView projectChipText;
     private TextView permissionText;
     private HorizontalScrollView attachmentScroll;
@@ -222,6 +223,7 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
     }
 
     private void bindViews() {
+        conversationTitle = findViewById(R.id.conversation_title);
         drawerScrim = findViewById(R.id.drawer_scrim);
         drawer = findViewById(R.id.drawer);
         usageSheetStub = findViewById(R.id.usage_sheet_stub);
@@ -246,6 +248,7 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
     }
 
     private void bindActions() {
+        conversationTitle.setOnClickListener(view -> showCurrentConversationActions());
         findViewById(R.id.menu_button).setOnClickListener(view -> {
             if (drawerOpen) {
                 closeDrawer();
@@ -1166,6 +1169,11 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
             List<ConversationStore.StoredMessage> stored
     ) {
         currentConversationId = conversationId;
+        ConversationStore.ConversationSummary summary =
+                conversationStore.loadConversation(conversationId);
+        conversationTitle.setText(summary == null
+                ? getString(R.string.app_name)
+                : summary.title);
         conversation.clear();
         messageList.removeAllViews();
         for (ConversationStore.StoredMessage message : stored) {
@@ -1607,6 +1615,7 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
                     titleSource,
                     config.model
             );
+            conversationTitle.setText(provisionalTitle);
         }
         goalContinuationCount = 0;
         saveConversationState();
@@ -2518,6 +2527,7 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
         }
         sendingMessage = false;
         currentConversationId = null;
+        conversationTitle.setText(R.string.app_name);
         conversation.clear();
         planMode = false;
         threadGoal = null;
@@ -2534,6 +2544,67 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
         closeDrawer();
         refreshConversationLists();
         focusComposer();
+    }
+
+    private void showCurrentConversationActions() {
+        if (currentConversationId == null) {
+            openDrawer();
+            return;
+        }
+        ConversationStore.ConversationSummary conversation =
+                conversationStore.loadConversation(currentConversationId);
+        if (conversation == null) {
+            return;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle(conversation.title)
+                .setItems(new String[]{
+                        getString(R.string.rename_chat),
+                        getString(conversation.pinned ? R.string.unpin_chat : R.string.pin_chat),
+                        getString(R.string.delete_chat)
+                }, (dialog, which) -> {
+                    if (which == 0) {
+                        showRenameConversationDialog(conversation);
+                    } else if (which == 1) {
+                        conversationStore.togglePinned(conversation.id);
+                        refreshConversationLists();
+                    } else {
+                        confirmDeleteConversation(conversation);
+                    }
+                })
+                .setNegativeButton(R.string.cancel, null)
+                .show();
+    }
+
+    private void showRenameConversationDialog(
+            ConversationStore.ConversationSummary conversation
+    ) {
+        EditText input = new EditText(this);
+        input.setSingleLine(true);
+        input.setText(conversation.title);
+        input.setSelectAllOnFocus(true);
+        input.setTextColor(getColor(R.color.codex_text_primary));
+        input.setPadding(dp(20), dp(10), dp(20), dp(10));
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle(R.string.rename_chat)
+                .setView(input)
+                .setNegativeButton(R.string.cancel, null)
+                .setPositiveButton(R.string.save, null)
+                .create();
+        dialog.setOnShowListener(ignored -> dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+                .setOnClickListener(view -> {
+                    String title = input.getText().toString().trim();
+                    if (title.isEmpty()) {
+                        input.requestFocus();
+                        return;
+                    }
+                    conversationStore.updateTitle(conversation.id, title);
+                    conversationTitle.setText(ConversationStore.titleFrom(title));
+                    refreshConversationLists();
+                    dialog.dismiss();
+                }));
+        dialog.show();
+        input.requestFocus();
     }
 
     private void scrollToBottom() {
