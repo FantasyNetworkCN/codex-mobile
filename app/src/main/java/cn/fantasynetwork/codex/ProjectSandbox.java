@@ -1313,6 +1313,61 @@ final class ProjectSandbox {
         }
     }
 
+    static String skillInstructions(Context context, ProjectStore.Project project) {
+        if (project == null) {
+            return "";
+        }
+        ContentResolver resolver = context.getContentResolver();
+        List<SkillCatalog.Entry> entries = new ArrayList<>();
+        String[] roots = {".agents/skills"};
+        for (String rootPath : roots) {
+            DocumentInfo directory;
+            try {
+                directory = resolve(resolver, project.uri, rootPath);
+            } catch (Exception ignored) {
+                continue;
+            }
+            if (!DocumentsContract.Document.MIME_TYPE_DIR.equals(directory.mimeType)) {
+                continue;
+            }
+            Uri children = DocumentsContract.buildChildDocumentsUriUsingTree(
+                    project.uri,
+                    directory.documentId
+            );
+            try (android.database.Cursor cursor = resolver.query(
+                    children,
+                    new String[]{
+                            DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                            DocumentsContract.Document.COLUMN_MIME_TYPE
+                    },
+                    null,
+                    null,
+                    DocumentsContract.Document.COLUMN_DISPLAY_NAME + " ASC"
+            )) {
+                if (cursor == null) {
+                    continue;
+                }
+                while (cursor.moveToNext() && entries.size() < 64) {
+                    if (!DocumentsContract.Document.MIME_TYPE_DIR.equals(cursor.getString(1))) {
+                        continue;
+                    }
+                    String skillName = cursor.getString(0);
+                    String skillPath = rootPath + "/" + skillName + "/SKILL.md";
+                    try {
+                        String markdown = new String(
+                                readDocumentBytes(resolver, project, skillPath),
+                                StandardCharsets.UTF_8
+                        );
+                        entries.add(SkillCatalog.parse(skillName, skillPath, markdown));
+                    } catch (Exception ignored) {
+                    }
+                }
+            } catch (Exception ignored) {
+            }
+        }
+        return SkillCatalog.format("r0", entries);
+    }
+
     static String displayName(Context context, Mode mode) {
         switch (mode) {
             case REQUEST_APPROVAL:

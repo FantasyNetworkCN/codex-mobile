@@ -82,9 +82,8 @@ Base prompts are extracted from the bundled model catalog in the local GUI app-s
 - `gpt-5.5`: `app/src/main/assets/prompts/gpt_5_5_instructions.txt`
   (`2351631dfc5644dc5a45eaaca4139475bd02810ee6cb792d058b551559b3242e`)
 - Other compatible models: `app/src/main/assets/prompts/compatible_provider_instructions.txt`
-  (`ae44a9064111b1e10b99482cceb1d32e60885c00d307903c9a7b2f82d5497509`)
+  (`6e6764ceea97183f373eff816da7f40d49fbb1411f03db7d45196a14d1dff270`)
 
 The previous implementation always sent the GPT-5.5 prompt, even when the selected model was
-GPT-5.6. It also identified every compatible model as GPT-5. The compatible fallback is derived
-from the same current Codex instructions but removes the false GPT identity and unavailable
-skills catalog.
+GPT-5.6. It also identified every compatible model as GPT-5. The compatible fallback keeps the
+current Codex skill instructions but removes the false GPT identity.

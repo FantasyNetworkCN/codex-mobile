@@ -61,6 +61,9 @@ committed.
 - GPT-6 models: `gpt_6_2_sol_instructions.txt`
 - GPT-5.5 models: `gpt_5_5_instructions.txt`
 - Other compatible models: `compatible_provider_instructions.txt`
+- Project skills are discovered from `.agents/skills/*/SKILL.md`, matching the local Codex
+  repository skill root. Their metadata is injected into the prompt and complete instructions
+  are read through the existing `read_file` tool.
 - Project `AGENTS.md` and environment context are sent as user-role context, matching the
   local app-server prompt input structure. Android runtime and tool constraints remain in the
   system message because compatible chat-completions providers do not consistently support the

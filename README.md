@@ -18,6 +18,7 @@ Codex Mobile 是面向 Android 的原生 Codex 客户端。项目目标是在移
 - 按模型版本选择的官方基础提示词、项目 `AGENTS.md` 与 Android 环境上下文
 - Codex 风格工具链：SAF 文件工具、`apply_patch`、搜索、可续写命令会话、
   网页搜索/抓取、计划更新、阻塞式用户输入与只读并行调用
+- 项目 `.agents/skills/*/SKILL.md` 自动发现、目录注入与完整读取
 - 会话自动标题生成与默认标题条件覆盖保护
 
 界面图标、Codex 标识、OpenAI Sans 字体与主题色均取自本机 Codex 客户端资源，不使用手绘替代资源。资源来源见 [docs/asset-sources.md](docs/asset-sources.md)。

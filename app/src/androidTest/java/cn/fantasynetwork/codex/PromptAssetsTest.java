@@ -31,7 +31,7 @@ public class PromptAssetsTest {
                 sha256(context, CodexInstructions.assetForModel("gpt-5.5"))
         );
         assertEquals(
-                "ae44a9064111b1e10b99482cceb1d32e60885c00d307903c9a7b2f82d5497509",
+                "6e6764ceea97183f373eff816da7f40d49fbb1411f03db7d45196a14d1dff270",
                 sha256(context, CodexInstructions.assetForModel("deepseek-v4.1-flash"))
         );
     }

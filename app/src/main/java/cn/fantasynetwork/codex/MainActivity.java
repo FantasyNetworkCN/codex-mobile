@@ -2133,6 +2133,10 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
             ProjectSandbox.Mode mode
     ) {
         StringBuilder prompt = new StringBuilder(readBaseInstructions(config.model));
+        String skills = ProjectSandbox.skillInstructions(this, project);
+        if (!skills.isEmpty()) {
+            prompt.append("\n\n").append(skills);
+        }
         prompt.append("\n\n# Android runtime\n")
                 .append("- You are running in Codex Mobile on Android.\n")
                 .append("- The selected project is exposed through Android Storage Access "
