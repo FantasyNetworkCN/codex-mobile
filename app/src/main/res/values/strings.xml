@@ -80,6 +80,7 @@
     <string name="settings_account_detail">登录后可查看 5 小时限额、每周限额和重置次数。</string>
     <string name="settings_provider_detail">请求地址：%1$s</string>
     <string name="thinking">正在思考…</string>
+    <string name="thought_for">用时 %1$s</string>
     <string name="reasoning_process">思考过程</string>
     <string name="reasoning_complete">已完成思考</string>
     <string name="configure_api_key">请先在设置中填写 OpenAI 兼容 API Key</string>
@@ -102,6 +103,16 @@
     <string name="project_selected">项目已选择：%1$s</string>
     <string name="agent_tool_running">代理操作：%1$s</string>
     <string name="agent_tool_done">代理操作完成</string>
+    <string name="running_command">正在运行命令…</string>
+    <string name="ran_commands">运行了命令</string>
+    <string name="ran_tools">运行了工具</string>
+    <string name="ran_file_tools">运行了文件操作</string>
+    <string name="ran_web_tools">运行了网页操作</string>
+    <string name="updated_plan">更新了计划</string>
+    <string name="shell">Shell</string>
+    <string name="tool_success">成功</string>
+    <string name="tool_failed">失败</string>
+    <string name="tool_running">运行中</string>
     <string name="stop_generating">停止生成</string>
     <string name="generation_stopped">已停止生成</string>
     <string name="permission_prompt_title">应如何批准 ChatGPT 操作？</string>

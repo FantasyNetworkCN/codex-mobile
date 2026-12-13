@@ -10,10 +10,12 @@ import android.content.ClipboardManager;
 import android.database.Cursor;
 import android.graphics.Color;
 import android.graphics.Paint;
+import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.SystemClock;
 import android.provider.OpenableColumns;
 import android.text.Editable;
 import android.text.TextWatcher;
@@ -716,7 +718,11 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
                         attachments
                 ));
             } else if ("assistant".equals(message.role)) {
-                addStoredAssistantMessage(message.content, message.reasoning);
+                addStoredAssistantMessage(
+                        message.content,
+                        message.reasoning,
+                        message.metadata
+                );
                 if (!message.content.isEmpty()) {
                     conversation.add(new CompatibleApiClient.Message(
                             "assistant",
@@ -1244,7 +1250,7 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
                     public void onToolCall(String name) {
                         runOnUiThread(() -> {
                             if (generation == chatGeneration) {
-                                assistantView.showToolStatus(toolLabel(name));
+                                assistantView.showToolRunning(name);
                             }
                         });
                     }
@@ -1269,6 +1275,7 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
             requestMessages.add(assistantToolMessage);
             conversation.add(assistantToolMessage);
             for (CompatibleApiClient.ToolCall call : result.toolCalls) {
+                long startedAt = SystemClock.elapsedRealtime();
                 String output;
                 if ("request_user_input".equals(call.name)) {
                     output = requestUserInput(call);
@@ -1282,10 +1289,24 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
                         new CompatibleApiClient.Message("tool", output, call.id, null);
                 requestMessages.add(toolMessage);
                 conversation.add(toolMessage);
+                ToolEvent event = new ToolEvent(
+                        call.name,
+                        call.arguments,
+                        output,
+                        ToolEvent.successFromOutput(output),
+                        SystemClock.elapsedRealtime() - startedAt,
+                        assistantView.contentLength()
+                );
+                runOnUiThread(() -> {
+                    if (generation == chatGeneration) {
+                        assistantView.addToolEvent(event);
+                        scheduleScroll();
+                    }
+                });
             }
             runOnUiThread(() -> {
                 if (generation == chatGeneration) {
-                    assistantView.setToolStatus(getString(R.string.agent_tool_done));
+                    assistantView.finishToolRound();
                 }
             });
         }
@@ -1749,7 +1770,8 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
                     currentConversationId,
                     "assistant",
                     finalContent,
-                    view.reasoning()
+                    view.reasoning(),
+                    view.metadata()
             );
             refreshConversationLists();
         }
@@ -1775,7 +1797,8 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
                     currentConversationId,
                     "assistant",
                     partial,
-                    view.reasoning()
+                    view.reasoning(),
+                    view.metadata()
             );
             refreshConversationLists();
         }
@@ -1874,18 +1897,26 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
         reasoningHeader.setPadding(0, dp(4), 0, dp(4));
         reasoningHeader.setVisibility(View.GONE);
 
+        ImageView reasoningIcon = new ImageView(this);
+        reasoningIcon.setImageResource(R.drawable.ic_tasks);
+        reasoningIcon.setColorFilter(getColor(R.color.codex_text_secondary));
+        reasoningHeader.addView(reasoningIcon, new LinearLayout.LayoutParams(dp(14), dp(14)));
+
         TextView reasoningLabel = new TextView(this);
-        reasoningLabel.setText(R.string.reasoning_process);
+        reasoningLabel.setText(R.string.thinking);
         reasoningLabel.setTextColor(getColor(R.color.codex_text_secondary));
         reasoningLabel.setTextSize(12);
-        reasoningHeader.addView(reasoningLabel, new LinearLayout.LayoutParams(
+        LinearLayout.LayoutParams reasoningLabelParams = new LinearLayout.LayoutParams(
                 0,
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 1f
-        ));
+        );
+        reasoningLabelParams.leftMargin = dp(6);
+        reasoningHeader.addView(reasoningLabel, reasoningLabelParams);
 
         ImageView reasoningChevron = new ImageView(this);
-        reasoningChevron.setImageResource(R.drawable.ic_chevron_up);
+        reasoningChevron.setImageResource(R.drawable.ic_chevron_down);
+        reasoningChevron.setColorFilter(getColor(R.color.codex_text_secondary));
         LinearLayout.LayoutParams chevronParams = new LinearLayout.LayoutParams(dp(14), dp(14));
         reasoningHeader.addView(reasoningChevron, chevronParams);
 
@@ -1897,18 +1928,9 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
         reasoningText.setPadding(dp(12), dp(10), dp(12), dp(10));
         reasoningText.setVisibility(View.GONE);
 
-        TextView toolStatus = new TextView(this);
-        toolStatus.setTextColor(getColor(R.color.codex_text_secondary));
-        toolStatus.setTextSize(12);
-        toolStatus.setLineSpacing(dp(2), 1f);
-        toolStatus.setBackgroundResource(R.drawable.bg_reasoning);
-        toolStatus.setPadding(dp(12), dp(8), dp(12), dp(8));
-        toolStatus.setVisibility(View.GONE);
-
-        LinearLayout contentContainer = new LinearLayout(this);
-        contentContainer.setOrientation(LinearLayout.VERTICAL);
-        contentContainer.setPadding(0, dp(7), 0, dp(7));
-        addPlaceholder(contentContainer, getString(R.string.thinking));
+        LinearLayout timeline = new LinearLayout(this);
+        timeline.setOrientation(LinearLayout.VERTICAL);
+        timeline.setPadding(0, dp(3), 0, dp(3));
 
         container.addView(reasoningHeader);
         LinearLayout.LayoutParams reasoningParams = new LinearLayout.LayoutParams(
@@ -1917,13 +1939,7 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
         );
         reasoningParams.setMargins(0, 0, 0, dp(6));
         container.addView(reasoningText, reasoningParams);
-        LinearLayout.LayoutParams toolParams = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-        );
-        toolParams.setMargins(0, 0, 0, dp(6));
-        container.addView(toolStatus, toolParams);
-        container.addView(contentContainer);
+        container.addView(timeline);
         messageList.addView(container, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
@@ -1934,20 +1950,17 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
                 reasoningLabel,
                 reasoningChevron,
                 reasoningText,
-                toolStatus,
-                contentContainer
+                timeline
         );
     }
 
-    private void addStoredAssistantMessage(String content, String reasoning) {
+    private void addStoredAssistantMessage(
+            String content,
+            String reasoning,
+            String rawMetadata
+    ) {
         AssistantStreamView view = addStreamingAssistant();
-        if (reasoning != null && !reasoning.isEmpty()) {
-            view.appendReasoning(reasoning);
-        }
-        if (content != null && !content.isEmpty()) {
-            view.appendContent(content);
-        }
-        view.finish("", true);
+        view.restore(content, reasoning, rawMetadata);
     }
 
     private void copyToClipboard(String text) {
@@ -2697,10 +2710,17 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
         private final TextView reasoningLabel;
         private final ImageView reasoningChevron;
         private final TextView reasoningText;
-        private final TextView toolStatus;
-        private final LinearLayout contentContainer;
+        private final LinearLayout timeline;
         private final StringBuilder reasoning = new StringBuilder();
         private final StringBuilder content = new StringBuilder();
+        private final StringBuilder currentSegment = new StringBuilder();
+        private final List<ToolEvent> toolEvents = new ArrayList<>();
+        private LinearLayout currentContentContainer;
+        private LinearLayout currentToolGroupBody;
+        private TextView toolRunningView;
+        private int currentToolGroupOffset = -1;
+        private long reasoningStartedAt = -1L;
+        private long reasoningFinishedAt = -1L;
         private boolean reasoningVisible = true;
         private boolean hasReasoning;
         private boolean hasContent;
@@ -2711,23 +2731,23 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
                 TextView reasoningLabel,
                 ImageView reasoningChevron,
                 TextView reasoningText,
-                TextView toolStatus,
-                LinearLayout contentContainer
+                LinearLayout timeline
         ) {
             this.reasoningHeader = reasoningHeader;
             this.reasoningLabel = reasoningLabel;
             this.reasoningChevron = reasoningChevron;
             this.reasoningText = reasoningText;
-            this.toolStatus = toolStatus;
-            this.contentContainer = contentContainer;
+            this.timeline = timeline;
             reasoningHeader.setOnClickListener(view -> toggleReasoning());
         }
 
         void appendReasoning(String delta) {
             if (!hasReasoning) {
                 hasReasoning = true;
+                reasoningStartedAt = SystemClock.elapsedRealtime();
                 reasoningHeader.setVisibility(View.VISIBLE);
-                reasoningText.setVisibility(reasoningVisible ? View.VISIBLE : View.GONE);
+                reasoningText.setVisibility(View.VISIBLE);
+                reasoningLabel.setText(R.string.thinking);
             }
             reasoning.append(delta);
             reasoningText.setText(reasoning);
@@ -2736,19 +2756,23 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
         void appendContent(String delta) {
             if (!hasContent) {
                 hasContent = true;
-                toolStatus.setVisibility(View.GONE);
-                contentContainer.removeAllViews();
-                if (hasReasoning && reasoningVisible) {
-                    reasoningVisible = false;
-                    reasoningText.setVisibility(View.GONE);
-                    reasoningChevron.setImageResource(R.drawable.ic_chevron_down);
-                }
+                finishReasoning();
             }
             content.append(delta);
+            if (currentContentContainer == null) {
+                currentContentContainer = createContentContainer();
+                timeline.addView(currentContentContainer);
+                currentToolGroupBody = null;
+                currentToolGroupOffset = -1;
+            }
+            currentSegment.append(delta);
             scheduleMarkdownRender();
         }
 
         void finish(String errorText, boolean success) {
+            finishReasoning();
+            finalizeCurrentContent();
+            removeToolRunning();
             if (!success && errorText != null && !errorText.isEmpty()) {
                 if (content.length() > 0) {
                     content.append("\n\n").append(errorText);
@@ -2756,12 +2780,11 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
                     content.append(errorText);
                 }
                 renderError(content.toString());
-            } else if (!hasContent) {
-                toolStatus.setVisibility(View.GONE);
+            } else if (!hasContent && toolEvents.isEmpty()) {
                 if (hasReasoning) {
-                    addPlaceholder(contentContainer, getString(R.string.reasoning_complete));
+                    addTimelinePlaceholder(getString(R.string.reasoning_complete));
                 } else {
-                    addPlaceholder(contentContainer, getString(R.string.request_cancelled));
+                    addTimelinePlaceholder(getString(R.string.request_cancelled));
                 }
             } else {
                 renderMarkdownNow();
@@ -2769,25 +2792,57 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
         }
 
         void finishStopped() {
-            toolStatus.setVisibility(View.GONE);
+            finishReasoning();
+            finalizeCurrentContent();
+            removeToolRunning();
             if (!hasContent) {
                 content.append(getString(R.string.generation_stopped));
-                addPlaceholder(contentContainer, content.toString());
+                addTimelinePlaceholder(content.toString());
             } else {
                 renderMarkdownNow();
-                contentContainer.setAlpha(0.82f);
+                if (currentContentContainer != null) {
+                    currentContentContainer.setAlpha(0.82f);
+                }
             }
         }
 
-        void showToolStatus(String label) {
-            setToolStatus(getString(R.string.agent_tool_running, label));
+        void showToolRunning(String name) {
+            finalizeCurrentContent();
+            if (toolRunningView == null) {
+                toolRunningView = new TextView(MainActivity.this);
+                toolRunningView.setTextColor(getColor(R.color.codex_text_secondary));
+                toolRunningView.setTextSize(12);
+                toolRunningView.setPadding(dp(2), dp(7), dp(2), dp(5));
+                timeline.addView(toolRunningView);
+            }
+            toolRunningView.setText(
+                    "exec_command".equals(name)
+                            || "write_stdin".equals(name)
+                            || "close_session".equals(name)
+                            ? getString(R.string.running_command)
+                            : getString(R.string.agent_tool_running, toolLabel(name))
+            );
+            toolRunningView.setVisibility(View.VISIBLE);
         }
 
-        void setToolStatus(String text) {
-            toolStatus.setText(text);
-            toolStatus.setVisibility(View.VISIBLE);
-            toolStatus.setAlpha(0f);
-            toolStatus.animate().alpha(1f).setDuration(140).start();
+        void addToolEvent(ToolEvent event) {
+            removeToolRunning();
+            finalizeCurrentContent();
+            if (currentToolGroupBody == null
+                    || currentToolGroupOffset != event.contentOffset) {
+                createToolGroup(event);
+            }
+            currentToolGroupBody.addView(createToolCard(event));
+            toolEvents.add(event);
+            scheduleScroll();
+        }
+
+        void finishToolRound() {
+            removeToolRunning();
+        }
+
+        synchronized int contentLength() {
+            return content.length();
         }
 
         String content() {
@@ -2796,6 +2851,84 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
 
         String reasoning() {
             return reasoning.toString().trim();
+        }
+
+        JSONObject metadata() {
+            try {
+                JSONArray events = new JSONArray();
+                for (ToolEvent event : toolEvents) {
+                    events.put(event.toJson());
+                }
+                return new JSONObject()
+                        .put("tool_events", events)
+                        .put("reasoning_ms", reasoningDurationMs());
+            } catch (Exception ignored) {
+                return null;
+            }
+        }
+
+        void restore(String storedContent, String storedReasoning, String rawMetadata) {
+            long reasoningMs = 0L;
+            List<ToolEvent> events = new ArrayList<>();
+            if (rawMetadata != null && !rawMetadata.isEmpty()) {
+                try {
+                    JSONObject metadata = new JSONObject(rawMetadata);
+                    reasoningMs = metadata.optLong("reasoning_ms");
+                    JSONArray values = metadata.optJSONArray("tool_events");
+                    if (values != null) {
+                        for (int index = 0; index < values.length(); index++) {
+                            ToolEvent event = ToolEvent.fromJson(
+                                    values.optJSONObject(index)
+                            );
+                            if (event != null) {
+                                events.add(event);
+                            }
+                        }
+                    }
+                } catch (Exception ignored) {
+                }
+            }
+            if (storedReasoning != null && !storedReasoning.isEmpty()) {
+                hasReasoning = true;
+                reasoningHeader.setVisibility(View.VISIBLE);
+                reasoning.append(storedReasoning);
+                reasoningText.setText(storedReasoning);
+                reasoningText.setVisibility(View.GONE);
+                reasoningVisible = false;
+                reasoningChevron.setImageResource(R.drawable.ic_chevron_down);
+                if (reasoningMs > 0) {
+                    reasoningStartedAt = SystemClock.elapsedRealtime() - reasoningMs;
+                    reasoningFinishedAt = SystemClock.elapsedRealtime();
+                    setReasoningFinishedLabel(reasoningMs);
+                } else {
+                    reasoningStartedAt = SystemClock.elapsedRealtime();
+                    reasoningFinishedAt = reasoningStartedAt;
+                    reasoningLabel.setText(R.string.reasoning_complete);
+                }
+            }
+            String value = storedContent == null ? "" : storedContent;
+            int cursor = 0;
+            int index = 0;
+            while (index < events.size()) {
+                ToolEvent first = events.get(index);
+                int offset = Math.max(cursor, Math.min(value.length(), first.contentOffset));
+                if (offset > cursor) {
+                    appendStoredContent(value.substring(cursor, offset));
+                }
+                int groupOffset = first.contentOffset;
+                List<ToolEvent> group = new ArrayList<>();
+                while (index < events.size()
+                        && events.get(index).contentOffset == groupOffset) {
+                    group.add(events.get(index));
+                    index++;
+                }
+                addStoredToolGroup(group);
+                cursor = offset;
+            }
+            if (cursor < value.length()) {
+                appendStoredContent(value.substring(cursor));
+            }
+            finish("", true);
         }
 
         private void toggleReasoning() {
@@ -2807,7 +2940,6 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
             reasoningChevron.setImageResource(reasoningVisible
                     ? R.drawable.ic_chevron_up
                     : R.drawable.ic_chevron_down);
-            reasoningLabel.setText(R.string.reasoning_process);
         }
 
         private void scheduleMarkdownRender() {
@@ -2815,19 +2947,26 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
                 return;
             }
             markdownScheduled = true;
-            contentContainer.postDelayed(() -> {
+            timeline.postDelayed(() -> {
                 markdownScheduled = false;
                 renderMarkdownNow();
             }, 40L);
         }
 
         private void renderMarkdownNow() {
-            MarkdownRenderer.render(contentContainer, content.toString());
+            if (currentContentContainer == null) {
+                return;
+            }
+            MarkdownRenderer.render(currentContentContainer, currentSegment.toString());
             scheduleScroll();
         }
 
         private void renderError(String text) {
-            contentContainer.removeAllViews();
+            if (currentContentContainer == null) {
+                currentContentContainer = createContentContainer();
+                timeline.addView(currentContentContainer);
+            }
+            currentContentContainer.removeAllViews();
             TextView errorView = new TextView(MainActivity.this);
             errorView.setText(text);
             errorView.setTextColor(getColor(R.color.codex_danger));
@@ -2838,7 +2977,325 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
                 copyToClipboard(text);
                 return true;
             });
-            contentContainer.addView(errorView);
+            currentContentContainer.addView(errorView);
+        }
+
+        private LinearLayout createContentContainer() {
+            LinearLayout container = new LinearLayout(MainActivity.this);
+            container.setOrientation(LinearLayout.VERTICAL);
+            container.setPadding(0, dp(7), 0, dp(7));
+            return container;
+        }
+
+        private void appendStoredContent(String value) {
+            if (value == null || value.isEmpty()) {
+                return;
+            }
+            hasContent = true;
+            content.append(value);
+            currentSegment.setLength(0);
+            currentSegment.append(value);
+            currentContentContainer = createContentContainer();
+            timeline.addView(currentContentContainer);
+            MarkdownRenderer.render(currentContentContainer, value);
+            currentContentContainer = null;
+            currentSegment.setLength(0);
+        }
+
+        private void finalizeCurrentContent() {
+            if (currentContentContainer != null) {
+                MarkdownRenderer.render(
+                        currentContentContainer,
+                        currentSegment.toString()
+                );
+                currentContentContainer = null;
+                currentSegment.setLength(0);
+            }
+        }
+
+        private void finishReasoning() {
+            if (!hasReasoning || reasoningFinishedAt > 0) {
+                return;
+            }
+            reasoningFinishedAt = SystemClock.elapsedRealtime();
+            setReasoningFinishedLabel(reasoningFinishedAt - reasoningStartedAt);
+            if (reasoningVisible) {
+                reasoningVisible = false;
+                reasoningText.setVisibility(View.GONE);
+                reasoningChevron.setImageResource(R.drawable.ic_chevron_down);
+            }
+        }
+
+        private void setReasoningFinishedLabel(long elapsedMs) {
+            long seconds = Math.max(1L, Math.round(elapsedMs / 1000.0));
+            String value;
+            if (seconds < 60L) {
+                value = seconds + "s";
+            } else {
+                value = (seconds / 60L) + "m " + (seconds % 60L) + "s";
+            }
+            reasoningLabel.setText(getString(R.string.thought_for, value));
+        }
+
+        private long reasoningDurationMs() {
+            if (reasoningStartedAt < 0 || reasoningFinishedAt <= reasoningStartedAt) {
+                return 0L;
+            }
+            return reasoningFinishedAt - reasoningStartedAt;
+        }
+
+        private void removeToolRunning() {
+            if (toolRunningView != null) {
+                timeline.removeView(toolRunningView);
+                toolRunningView = null;
+            }
+        }
+
+        private void createToolGroup(ToolEvent firstEvent) {
+            LinearLayout group = new LinearLayout(MainActivity.this);
+            group.setOrientation(LinearLayout.VERTICAL);
+            group.setPadding(0, dp(5), 0, dp(3));
+
+            LinearLayout header = new LinearLayout(MainActivity.this);
+            header.setOrientation(LinearLayout.HORIZONTAL);
+            header.setGravity(Gravity.CENTER_VERTICAL);
+            header.setClickable(true);
+            header.setFocusable(true);
+            header.setPadding(0, dp(4), 0, dp(4));
+
+            ImageView icon = new ImageView(MainActivity.this);
+            icon.setImageResource(R.drawable.ic_tasks);
+            icon.setColorFilter(getColor(R.color.codex_text_secondary));
+            header.addView(icon, new LinearLayout.LayoutParams(dp(15), dp(15)));
+
+            TextView label = new TextView(MainActivity.this);
+            label.setText(toolGroupLabel(firstEvent));
+            label.setTextColor(getColor(R.color.codex_text_secondary));
+            label.setTextSize(12);
+            LinearLayout.LayoutParams labelParams = new LinearLayout.LayoutParams(
+                    0,
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    1f
+            );
+            labelParams.leftMargin = dp(6);
+            header.addView(label, labelParams);
+
+            ImageView chevron = new ImageView(MainActivity.this);
+            chevron.setImageResource(R.drawable.ic_chevron_down);
+            chevron.setColorFilter(getColor(R.color.codex_text_secondary));
+            header.addView(chevron, new LinearLayout.LayoutParams(dp(13), dp(13)));
+
+            LinearLayout body = new LinearLayout(MainActivity.this);
+            body.setOrientation(LinearLayout.VERTICAL);
+            LinearLayout.LayoutParams bodyParams = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+            );
+            bodyParams.leftMargin = dp(21);
+            bodyParams.topMargin = dp(2);
+
+            header.setOnClickListener(view -> {
+                boolean show = body.getVisibility() != View.VISIBLE;
+                body.setVisibility(show ? View.VISIBLE : View.GONE);
+                chevron.setImageResource(show
+                        ? R.drawable.ic_chevron_up
+                        : R.drawable.ic_chevron_down);
+            });
+
+            group.addView(header);
+            group.addView(body, bodyParams);
+            timeline.addView(group);
+            currentToolGroupBody = body;
+            currentToolGroupOffset = firstEvent.contentOffset;
+        }
+
+        private void addStoredToolGroup(List<ToolEvent> events) {
+            if (events.isEmpty()) {
+                return;
+            }
+            createToolGroup(events.get(0));
+            for (int index = 0; index < events.size(); index++) {
+                ToolEvent event = events.get(index);
+                currentToolGroupBody.addView(createToolCard(event));
+                toolEvents.add(event);
+            }
+            currentToolGroupBody = null;
+            currentToolGroupOffset = -1;
+        }
+
+        private String toolGroupLabel(ToolEvent event) {
+            if (event.isPlan()) {
+                return getString(R.string.updated_plan);
+            }
+            if (event.isCommand()) {
+                return getString(R.string.ran_commands);
+            }
+            if (event.name.startsWith("read_")
+                    || event.name.startsWith("write_")
+                    || event.name.startsWith("list_")
+                    || event.name.startsWith("search_")
+                    || "apply_patch".equals(event.name)
+                    || "delete_file".equals(event.name)
+                    || "move_file".equals(event.name)
+                    || "make_directory".equals(event.name)
+                    || "view_image".equals(event.name)) {
+                return getString(R.string.ran_file_tools);
+            }
+            if ("web_search".equals(event.name) || "fetch_url".equals(event.name)) {
+                return getString(R.string.ran_web_tools);
+            }
+            return getString(R.string.ran_tools);
+        }
+
+        private View createToolCard(ToolEvent event) {
+            LinearLayout card = new LinearLayout(MainActivity.this);
+            card.setOrientation(LinearLayout.VERTICAL);
+            card.setBackgroundResource(R.drawable.bg_tool_card);
+            card.setPadding(0, 0, 0, 0);
+
+            LinearLayout header = new LinearLayout(MainActivity.this);
+            header.setOrientation(LinearLayout.HORIZONTAL);
+            header.setGravity(Gravity.CENTER_VERTICAL);
+            header.setPadding(dp(10), dp(8), dp(10), dp(8));
+            header.setClickable(true);
+            header.setFocusable(true);
+
+            ImageView icon = new ImageView(MainActivity.this);
+            icon.setImageResource(event.isCommand()
+                    ? R.drawable.ic_terminal
+                    : R.drawable.ic_file);
+            icon.setColorFilter(getColor(R.color.codex_text_tertiary));
+            header.addView(icon, new LinearLayout.LayoutParams(dp(14), dp(14)));
+
+            TextView summary = new TextView(MainActivity.this);
+            summary.setText(event.summary());
+            summary.setTextColor(getColor(R.color.codex_text_secondary));
+            summary.setTextSize(11);
+            summary.setSingleLine(true);
+            summary.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            LinearLayout.LayoutParams summaryParams = new LinearLayout.LayoutParams(
+                    0,
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    1f
+            );
+            summaryParams.leftMargin = dp(8);
+            header.addView(summary, summaryParams);
+
+            ImageView chevron = new ImageView(MainActivity.this);
+            chevron.setImageResource(R.drawable.ic_chevron_up);
+            chevron.setColorFilter(getColor(R.color.codex_text_tertiary));
+            header.addView(chevron, new LinearLayout.LayoutParams(dp(13), dp(13)));
+
+            LinearLayout body = new LinearLayout(MainActivity.this);
+            body.setOrientation(LinearLayout.VERTICAL);
+            body.setPadding(dp(12), 0, dp(12), dp(10));
+            body.setVisibility(View.VISIBLE);
+
+            if (event.isCommand()) {
+                TextView shell = new TextView(MainActivity.this);
+                shell.setText(R.string.shell);
+                shell.setTextColor(getColor(R.color.codex_text_tertiary));
+                shell.setTextSize(10);
+                shell.setTypeface(Typeface.MONOSPACE);
+                body.addView(shell);
+
+                String command = event.command();
+                if (!command.isEmpty()) {
+                    TextView commandView = new TextView(MainActivity.this);
+                    commandView.setText("$ " + boundedText(command, 8000));
+                    commandView.setTextColor(getColor(R.color.codex_text_primary));
+                    commandView.setTextSize(12);
+                    commandView.setTypeface(Typeface.MONOSPACE);
+                    commandView.setTextIsSelectable(true);
+                    commandView.setLineSpacing(dp(2), 1f);
+                    LinearLayout.LayoutParams commandParams = new LinearLayout.LayoutParams(
+                            LinearLayout.LayoutParams.MATCH_PARENT,
+                            LinearLayout.LayoutParams.WRAP_CONTENT
+                    );
+                    commandParams.topMargin = dp(6);
+                    body.addView(commandView, commandParams);
+                }
+            }
+
+            String output = event.outputText();
+            if (!output.isEmpty()) {
+                TextView outputView = new TextView(MainActivity.this);
+                outputView.setText(boundedText(output, 12000));
+                outputView.setTextColor(getColor(R.color.codex_text_secondary));
+                outputView.setTextSize(12);
+                outputView.setTypeface(event.isCommand()
+                        ? Typeface.MONOSPACE
+                        : Typeface.DEFAULT);
+                outputView.setTextIsSelectable(true);
+                outputView.setLineSpacing(dp(2), 1f);
+                LinearLayout.LayoutParams outputParams = new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                );
+                outputParams.topMargin = dp(8);
+                body.addView(outputView, outputParams);
+            }
+
+            TextView status = new TextView(MainActivity.this);
+            status.setText(toolStatus(event));
+            status.setTextSize(11);
+            status.setTextColor(getColor(event.success
+                    ? R.color.codex_text_secondary
+                    : R.color.codex_danger));
+            status.setGravity(Gravity.END);
+            LinearLayout.LayoutParams statusParams = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+            );
+            statusParams.topMargin = dp(7);
+            body.addView(status, statusParams);
+
+            header.setOnClickListener(view -> {
+                boolean show = body.getVisibility() != View.VISIBLE;
+                body.setVisibility(show ? View.VISIBLE : View.GONE);
+                chevron.setImageResource(show
+                        ? R.drawable.ic_chevron_up
+                        : R.drawable.ic_chevron_down);
+            });
+
+            card.addView(header);
+            card.addView(body);
+            LinearLayout.LayoutParams cardParams = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+            );
+            cardParams.topMargin = dp(6);
+            card.setLayoutParams(cardParams);
+            return card;
+        }
+
+        private String toolStatus(ToolEvent event) {
+            try {
+                JSONObject json = new JSONObject(event.output);
+                if (json.optBoolean("running")) {
+                    return getString(R.string.tool_running);
+                }
+            } catch (Exception ignored) {
+            }
+            return getString(event.success
+                    ? R.string.tool_success
+                    : R.string.tool_failed);
+        }
+
+        private String boundedText(String value, int maxChars) {
+            if (value == null) {
+                return "";
+            }
+            if (value.length() <= maxChars) {
+                return value;
+            }
+            return value.substring(0, maxChars).trim() + "\n…";
+        }
+
+        private void addTimelinePlaceholder(String text) {
+            LinearLayout container = createContentContainer();
+            addPlaceholder(container, text);
+            timeline.addView(container);
         }
     }
 }
