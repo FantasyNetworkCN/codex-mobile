@@ -1139,7 +1139,12 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
 
     private void loadConversation(String conversationId) {
         closeDrawer();
-        chatGeneration++;
+        int generation = ++chatGeneration;
+        streamStopRequested = true;
+        if (activeStream != null) {
+            activeStream.cancel();
+            activeStream = null;
+        }
         sendingMessage = false;
         updateSendButton();
         workExecutor.execute(() -> {
@@ -1147,6 +1152,9 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
                     conversationStore.loadMessages(conversationId);
             JSONObject metadata = conversationStore.loadConversationMetadata(conversationId);
             runOnUiThread(() -> {
+                if (generation != chatGeneration) {
+                    return;
+                }
                 applyConversationState(metadata);
                 renderStoredConversation(conversationId, stored);
             });
@@ -2501,6 +2509,11 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
 
     private void startNewChat() {
         chatGeneration++;
+        streamStopRequested = true;
+        if (activeStream != null) {
+            activeStream.cancel();
+            activeStream = null;
+        }
         sendingMessage = false;
         currentConversationId = null;
         conversation.clear();
