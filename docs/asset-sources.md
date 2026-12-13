@@ -72,9 +72,19 @@ Base colors come from the local Codex theme variables and the reference screensh
 
 ## Agent Instructions
 
-The complete GPT-5 base prompt is extracted from the model catalog embedded in the local GUI
-app-server binary:
+Base prompts are extracted from the bundled model catalog in the local GUI app-server binary:
 
 - Source: `/usr/lib/chatgpt/resources/codex`
-- Output: `app/src/main/assets/prompts/codex_base_instructions.txt`
-- SHA-256: `2351631dfc5644dc5a45eaaca4139475bd02810ee6cb792d058b551559b3242e`
+- `gpt-5.6-sol`: `app/src/main/assets/prompts/gpt_5_6_sol_instructions.txt`
+  (`a91357a1cd2727a0be06d461248d6e3a7274746e38108f548a3adf2cc2430415`)
+- `gpt-6.2-sol`: `app/src/main/assets/prompts/gpt_6_2_sol_instructions.txt`
+  (`aa47d2dee261594c4944241b646088730d74d87afa4da8d2da0554540a5e7623`)
+- `gpt-5.5`: `app/src/main/assets/prompts/gpt_5_5_instructions.txt`
+  (`2351631dfc5644dc5a45eaaca4139475bd02810ee6cb792d058b551559b3242e`)
+- Other compatible models: `app/src/main/assets/prompts/compatible_provider_instructions.txt`
+  (`ae44a9064111b1e10b99482cceb1d32e60885c00d307903c9a7b2f82d5497509`)
+
+The previous implementation always sent the GPT-5.5 prompt, even when the selected model was
+GPT-5.6. It also identified every compatible model as GPT-5. The compatible fallback is derived
+from the same current Codex instructions but removes the false GPT identity and unavailable
+skills catalog.

@@ -56,6 +56,12 @@ committed.
 ## Prompt Source
 
 - Local GUI app-server: `/usr/lib/chatgpt/resources/codex`
-- Extracted GPT-5 `instructions_template`
-- Android asset: `app/src/main/assets/prompts/codex_base_instructions.txt`
-- SHA-256: `2351631dfc5644dc5a45eaaca4139475bd02810ee6cb792d058b551559b3242e`
+- The app selects the base prompt by model family instead of reusing one catalog entry.
+- GPT-5.6 models: `gpt_5_6_sol_instructions.txt`
+- GPT-6 models: `gpt_6_2_sol_instructions.txt`
+- GPT-5.5 models: `gpt_5_5_instructions.txt`
+- Other compatible models: `compatible_provider_instructions.txt`
+- Project `AGENTS.md` and environment context are sent as user-role context, matching the
+  local app-server prompt input structure. Android runtime and tool constraints remain in the
+  system message because compatible chat-completions providers do not consistently support the
+  Responses API's separate developer instructions.

@@ -160,6 +160,7 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
     private int goalContinuationCount;
     private ThreadGoal threadGoal;
     private String baseInstructions;
+    private String baseInstructionsAsset;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -1696,7 +1697,11 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
         List<CompatibleApiClient.Message> requestMessages = new ArrayList<>();
         requestMessages.add(new CompatibleApiClient.Message(
                 "system",
-                agentSystemPrompt(project, mode)
+                agentSystemPrompt(config, project, mode)
+        ));
+        requestMessages.add(new CompatibleApiClient.Message(
+                "user",
+                agentContextPrompt(project)
         ));
         requestMessages.addAll(conversation);
         if (continuationPrompt != null && !continuationPrompt.isEmpty()) {
@@ -2122,8 +2127,12 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
         );
     }
 
-    private String agentSystemPrompt(ProjectStore.Project project, ProjectSandbox.Mode mode) {
-        StringBuilder prompt = new StringBuilder(readBaseInstructions());
+    private String agentSystemPrompt(
+            ProviderConfig config,
+            ProjectStore.Project project,
+            ProjectSandbox.Mode mode
+    ) {
+        StringBuilder prompt = new StringBuilder(readBaseInstructions(config.model));
         prompt.append("\n\n# Android runtime\n")
                 .append("- You are running in Codex Mobile on Android.\n")
                 .append("- The selected project is exposed through Android Storage Access "
@@ -2150,14 +2159,6 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
                     .append(". Sandbox mode: ")
                     .append(mode.name())
                     .append(".\n");
-            String projectInstructions = ProjectSandbox.projectInstructions(this, project);
-            if (!projectInstructions.isEmpty()) {
-                prompt.append("\n# AGENTS.md instructions for ")
-                        .append(project.name)
-                        .append("\n<INSTRUCTIONS>\n")
-                        .append(projectInstructions)
-                        .append("\n</INSTRUCTIONS>\n");
-            }
         }
         if (planMode) {
             prompt.append("\n# Plan mode\n")
@@ -2183,7 +2184,22 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
                     .append("- Do not ask for confirmation unless a decision materially "
                             + "changes the outcome.\n");
         }
-        prompt.append("\n<environment_context>\n")
+        return prompt.toString();
+    }
+
+    private String agentContextPrompt(ProjectStore.Project project) {
+        StringBuilder context = new StringBuilder();
+        if (project != null) {
+            String projectInstructions = ProjectSandbox.projectInstructions(this, project);
+            if (!projectInstructions.isEmpty()) {
+                context.append("# AGENTS.md instructions for ")
+                        .append(project.name)
+                        .append("\n\n<INSTRUCTIONS>\n")
+                        .append(projectInstructions)
+                        .append("\n</INSTRUCTIONS>\n\n");
+            }
+        }
+        context.append("<environment_context>\n")
                 .append("<cwd>")
                 .append(project == null ? "scratch://" : "project://" + project.name)
                 .append("</cwd>\n")
@@ -2198,15 +2214,16 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
                 .append(java.util.TimeZone.getDefault().getID())
                 .append("</timezone>\n")
                 .append("</environment_context>");
-        return prompt.toString();
+        return context.toString();
     }
 
-    private String readBaseInstructions() {
-        if (baseInstructions != null) {
+    private String readBaseInstructions(String model) {
+        String asset = CodexInstructions.assetForModel(model);
+        if (baseInstructions != null && asset.equals(baseInstructionsAsset)) {
             return baseInstructions;
         }
         try (BufferedReader reader = new BufferedReader(new InputStreamReader(
-                getAssets().open("prompts/codex_base_instructions.txt"),
+                getAssets().open(asset),
                 StandardCharsets.UTF_8
         ))) {
             StringBuilder value = new StringBuilder();
@@ -2215,10 +2232,12 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
                 value.append(line).append('\n');
             }
             baseInstructions = value.toString().trim();
+            baseInstructionsAsset = asset;
         } catch (Exception ignored) {
             baseInstructions = "You are Codex, a coding agent. You and the user share the "
                     + "same workspace. Inspect before changing, use the available tools, make "
                     + "focused changes, and verify the result.";
+            baseInstructionsAsset = asset;
         }
         return baseInstructions;
     }
