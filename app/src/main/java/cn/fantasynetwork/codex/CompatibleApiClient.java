@@ -24,6 +24,7 @@ import java.util.Map;
 final class CompatibleApiClient {
     private static final int MAX_ERROR_BYTES = 256 * 1024;
     private static final int MAX_TITLE_CHARS = 60;
+    static final int STREAM_MAX_RETRIES = 5;
     private static final int MAX_TITLE_INPUT_CHARS = 2000;
     private static final String TITLE_INSTRUCTION =
             "Generate a concise, single-line task title of at most "
@@ -48,7 +49,42 @@ final class CompatibleApiClient {
         if (!config.isConfigured()) {
             throw new IOException("请先在设置中填写 API Key");
         }
+        RetryingStreamListener retryingListener = new RetryingStreamListener(listener);
+        for (int retry = 0; retry <= STREAM_MAX_RETRIES; retry++) {
+            if (cancellation != null && cancellation.cancelled) {
+                throw new IOException("cancelled");
+            }
+            try {
+                retryingListener.beginAttempt();
+                return streamAttempt(config, messages, tools, retryingListener, cancellation);
+            } catch (IOException error) {
+                if (retry == STREAM_MAX_RETRIES
+                        || (cancellation != null && cancellation.cancelled)
+                        || !isRetryable(error)) {
+                    throw error;
+                }
+                long delay = error instanceof HttpError
+                        ? ((HttpError) error).retryDelayMillis(retry + 1)
+                        : retryDelayMillis(retry + 1);
+                listener.onRetry(retry + 1, STREAM_MAX_RETRIES);
+                try {
+                    Thread.sleep(delay);
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    throw new IOException("连接已中断", interrupted);
+                }
+            }
+        }
+        throw new IOException("连接失败");
+    }
 
+    private static StreamResult streamAttempt(
+            ProviderConfig config,
+            List<Message> messages,
+            JSONArray tools,
+            StreamListener listener,
+            StreamCancellation cancellation
+    ) throws IOException {
         HttpURLConnection connection = (HttpURLConnection) new URL(
                 config.chatCompletionsUrl()
         ).openConnection();
@@ -80,10 +116,10 @@ final class CompatibleApiClient {
                         connection.getErrorStream(),
                         MAX_ERROR_BYTES
                 );
-                throw new IOException(readError(
+                throw new HttpError(readError(
                         errorBody,
                         "API 请求失败（HTTP " + status + "）"
-                ));
+                ), status, connection.getHeaderField("Retry-After"));
             }
 
             String contentType = connection.getHeaderField("Content-Type");
@@ -124,6 +160,118 @@ final class CompatibleApiClient {
                 cancellation.detach(connection);
             }
             connection.disconnect();
+        }
+    }
+
+    private static final class RetryingStreamListener implements StreamListener {
+        private final StreamListener delegate;
+        private final DeltaAccumulator content = new DeltaAccumulator();
+        private final DeltaAccumulator reasoning = new DeltaAccumulator();
+
+        RetryingStreamListener(StreamListener delegate) {
+            this.delegate = delegate;
+        }
+
+        void beginAttempt() {
+            content.beginReplay();
+            reasoning.beginReplay();
+        }
+
+        @Override
+        public void onReasoning(String text) throws IOException {
+            String delta = reasoning.accept(text);
+            if (!delta.isEmpty()) {
+                delegate.onReasoning(delta);
+            }
+        }
+
+        @Override
+        public void onContent(String text) throws IOException {
+            String delta = content.accept(text);
+            if (!delta.isEmpty()) {
+                delegate.onContent(delta);
+            }
+        }
+
+        @Override
+        public void onToolCall(String name) {
+            delegate.onToolCall(name);
+        }
+    }
+
+    private static final class DeltaAccumulator {
+        private String delivered = "";
+        private String replayed = "";
+        private boolean replaying;
+
+        void beginReplay() {
+            replayed = "";
+            replaying = !delivered.isEmpty();
+        }
+
+        String accept(String incoming) throws StreamProtocolException {
+            if (!replaying) {
+                delivered += incoming;
+                return incoming;
+            }
+            replayed += incoming;
+            if (delivered.startsWith(replayed)) {
+                return "";
+            }
+            if (replayed.startsWith(delivered)) {
+                replaying = false;
+                String delta = replayed.substring(delivered.length());
+                delivered = replayed;
+                return delta;
+            }
+            throw new StreamProtocolException("重连后的响应与已输出内容不一致，请重新发送");
+        }
+    }
+
+    static long retryDelayMillis(int retryCount) {
+        double exponentialMillis = Math.min(60_000d, 1_000d * Math.pow(2d, retryCount - 1));
+        return Math.round(exponentialMillis * (0.5d + Math.random() * 0.5d));
+    }
+
+    private static boolean isRetryable(IOException error) {
+        if (error instanceof HttpError) {
+            int status = ((HttpError) error).status;
+            return status == 408 || status == 429 || status >= 500;
+        }
+        return !(error instanceof StreamProtocolException);
+    }
+
+    private static final class HttpError extends IOException {
+        final int status;
+        final String retryAfter;
+
+        HttpError(String message, int status, String retryAfter) {
+            super(message);
+            this.status = status;
+            this.retryAfter = retryAfter;
+        }
+
+        long retryDelayMillis(int retryCount) {
+            if (retryAfter != null) {
+                try {
+                    long seconds = Long.parseLong(retryAfter.trim());
+                    if (seconds >= 0) {
+                        return Math.min(60_000L, seconds * 1_000L);
+                    }
+                } catch (NumberFormatException ignored) {
+                }
+            }
+            return CompatibleApiClient.retryDelayMillis(retryCount);
+        }
+    }
+
+    private static final class StreamProtocolException extends IOException {
+        StreamProtocolException(String message) {
+            super(message);
+        }
+
+        StreamProtocolException(String message, Throwable cause) {
+            super(message, cause);
         }
     }
 
@@ -410,7 +558,7 @@ final class CompatibleApiClient {
         } catch (IOException error) {
             throw error;
         } catch (Exception error) {
-            throw new IOException("无法解析流式响应", error);
+            throw new StreamProtocolException("无法解析流式响应", error);
         }
     }
 
@@ -652,11 +800,14 @@ final class CompatibleApiClient {
     }
 
     interface StreamListener {
-        void onReasoning(String text);
+        void onReasoning(String text) throws IOException;
 
-        void onContent(String text);
+        void onContent(String text) throws IOException;
 
         default void onToolCall(String name) {
+        }
+
+        default void onRetry(int attempt, int maxAttempts) {
         }
     }
 
@@ -718,8 +869,10 @@ final class CompatibleApiClient {
 
     static final class StreamCancellation {
         private volatile HttpURLConnection connection;
+        private volatile boolean cancelled;
 
         void cancel() {
+            cancelled = true;
             HttpURLConnection active = connection;
             if (active != null) {
                 active.disconnect();

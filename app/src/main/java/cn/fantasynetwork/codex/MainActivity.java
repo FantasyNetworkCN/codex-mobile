@@ -17,6 +17,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.SystemClock;
 import android.provider.OpenableColumns;
+import android.provider.Settings;
 import android.text.Editable;
 import android.text.TextWatcher;
 import android.view.Gravity;
@@ -1740,6 +1741,15 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
                     }
 
                     @Override
+                    public void onRetry(int attempt, int maxAttempts) {
+                        runOnUiThread(() -> {
+                            if (generation == chatGeneration) {
+                                assistantView.showReconnecting(attempt, maxAttempts);
+                            }
+                        });
+                    }
+
+                    @Override
                     public void onToolCall(String name) {
                         runOnUiThread(() -> {
                             if (generation == chatGeneration) {
@@ -2512,9 +2522,14 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
             return;
         }
         scrollScheduled = true;
-        conversationScroll.post(() -> {
+        conversationScroll.postOnAnimation(() -> {
             scrollScheduled = false;
-            conversationScroll.fullScroll(View.FOCUS_DOWN);
+            int distance = conversationScroll.getChildAt(0).getBottom()
+                    - conversationScroll.getHeight()
+                    - conversationScroll.getScrollY();
+            if (distance > 0) {
+                conversationScroll.smoothScrollBy(0, distance);
+            }
         });
     }
 
@@ -3369,6 +3384,14 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
         return getString(R.string.resets_at, formatted);
     }
 
+    private long motionDuration() {
+        return Settings.Global.getFloat(
+                getContentResolver(),
+                Settings.Global.ANIMATOR_DURATION_SCALE,
+                1f
+        ) == 0f ? 0L : 200L;
+    }
+
     private int dp(int value) {
         return Math.round(value * getResources().getDisplayMetrics().density);
     }
@@ -3411,6 +3434,7 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
         }
 
         void appendReasoning(String delta) {
+            removeToolRunning();
             if (!hasReasoning) {
                 hasReasoning = true;
                 reasoningStartedAt = SystemClock.elapsedRealtime();
@@ -3423,6 +3447,7 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
         }
 
         void appendContent(String delta) {
+            removeToolRunning();
             if (!hasContent) {
                 hasContent = true;
                 finishReasoning();
@@ -3496,7 +3521,15 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
             timeline.addView(copy, new LinearLayout.LayoutParams(dp(56), dp(36)));
         }
 
+        void showReconnecting(int attempt, int maxAttempts) {
+            showActivityText(getString(R.string.reconnecting_progress, attempt, maxAttempts), false);
+        }
+
         void showToolRunning(String name) {
+            showActivityText(toolLabel(name), true);
+        }
+
+        private void showActivityText(String label, boolean runningTool) {
             finalizeCurrentContent();
             if (toolRunningView == null) {
                 toolRunningView = new TextView(MainActivity.this);
@@ -3505,13 +3538,16 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
                 toolRunningView.setPadding(dp(2), dp(7), dp(2), dp(5));
                 timeline.addView(toolRunningView);
             }
-            toolRunningView.setText(
-                    "exec_command".equals(name)
-                            || "write_stdin".equals(name)
-                            || "close_session".equals(name)
+            toolRunningView.setText(!runningTool
+                    ? label
+                    : "exec_command".equals(label)
+                            || "write_stdin".equals(label)
+                            || "close_session".equals(label)
                             ? getString(R.string.running_command)
-                            : getString(R.string.agent_tool_running, toolLabel(name))
+                            : getString(R.string.agent_tool_running, label)
             );
+            toolRunningView.setAlpha(0f);
+            toolRunningView.animate().alpha(1f).setDuration(motionDuration()).start();
             toolRunningView.setVisibility(View.VISIBLE);
         }
 
