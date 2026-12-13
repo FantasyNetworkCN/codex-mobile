@@ -40,8 +40,11 @@ android {
         applicationId = "cn.fantasynetwork.codex"
         minSdk = 26
         targetSdk = 37
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = System.getenv("VERSION_CODE")?.toIntOrNull() ?: 1
+        versionName = System.getenv("VERSION_NAME")
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+            ?: "0.1.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 

@@ -1,84 +1,143 @@
 # Codex Mobile
 
-Codex Mobile 是面向 Android 的原生 Codex 客户端。项目目标是在移动端提供接近官方 Codex 的使用体验，同时支持 OpenAI 官方账户与 OpenAI 兼容 API。
+> Android 原生 Codex 客户端：OpenAI 官方登录、兼容 API、MCP、Skills 与移动端 Agent 工具链。
 
-## 当前状态
+[![Android](https://img.shields.io/badge/Android-API%2026%2B-3DDC84?logo=android)](https://developer.android.com/)
+[![Java](https://img.shields.io/badge/Java-17-ED8B00?logo=openjdk)](https://openjdk.org/)
+[![License](https://img.shields.io/badge/license-AGPL--3.0-blue)](LICENSE)
+[![GitHub stars](https://img.shields.io/github/stars/FantasyNetworkCN/codex-mobile?style=social)](https://github.com/FantasyNetworkCN/codex-mobile)
 
-当前提交是可构建、可启动的项目基线，包含：
+Codex Mobile 是面向 Android 的原生 Codex 客户端，目标是在手机上提供接近官方 Codex
+的使用体验，同时支持 OpenAI 官方账户和其他 OpenAI 兼容服务。界面默认简体中文，
+支持深色主题、系统 Insets、流式推理、工具调用和会话持久化。
 
-- 原生 Android 工程与最小依赖配置
-- 默认简体中文、Codex 官方深色应用壳层
-- OpenAI 官方外部浏览器 OAuth 登录与 Android Keystore 加密凭据
-- 五小时限额、每周限额、重置时间与重置次数操作
-- OpenAI 兼容 API 配置、自动模型列表与流式聊天
-- STDIO / Streamable HTTP MCP 服务管理、工具发现、审批与 Agent 调用
-- 应用设置使用 `files/settings/*.json` 文件存储，Agent 可通过设置文件工具读取和修改
-- 输入器附件菜单、图片/文本/PDF/文件选择与多模态请求
-- 官方模型选择浮层、推理档位、Fast 闪电开关与深度思考内容展示
-- 思考用时标题、可折叠命令分组与 Shell 输出卡片
-- 计划模式、持久目标、自动继续、暂停/恢复/清除与目标计划卡片
-- 按模型版本选择的官方基础提示词、项目 `AGENTS.md` 与 Android 环境上下文
-- Codex 风格工具链：SAF 文件工具、`apply_patch`、搜索、可续写命令会话、
-  网页搜索/抓取、计划更新、阻塞式用户输入与只读并行调用
-- 项目 `.agents/skills/*/SKILL.md` 自动发现、目录注入与完整读取
-- 会话自动标题生成与默认标题条件覆盖保护
+## 功能
 
-界面图标、Codex 标识、OpenAI Sans 字体与主题色均取自本机 Codex 客户端资源，不使用手绘替代资源。资源来源见 [docs/asset-sources.md](docs/asset-sources.md)。
+| 功能 | 说明 |
+| --- | --- |
+| OpenAI 官方登录 | 外部浏览器 OAuth、五小时/每周限额、重置时间和重置次数 |
+| OpenAI 兼容 API | 自定义 Base URL、API Key、自动模型列表、SSE 流式聊天 |
+| Agent 工具链 | SAF 文件读写、`apply_patch`、搜索、命令会话、网页搜索与抓取 |
+| MCP | STDIO 与 Streamable HTTP、OAuth、tools/resources/prompts、工具审批 |
+| Skills | 自动发现项目 `.agents/skills/*/SKILL.md`，注入目录并完整读取 |
+| 移动端交互 | 会话分支、编辑重发、模型切换提示、思考用时、工具变更卡片 |
+| 文件设置 | `files/settings/*.json` 文件持久化，无 root Agent 可读取和修改 |
+
+## 下载
+
+请前往 [GitHub Releases](https://github.com/FantasyNetworkCN/codex-mobile/releases)
+下载最新的 APK。APK 需要 Android 8.0（API 26）或更高版本。
 
 ## 登录与 API
 
-- 官方登录使用外部系统浏览器完成，App 仅在本机回环端口 `127.0.0.1:1455/1457` 接收官方 OAuth 回调。
+- 官方登录使用外部系统浏览器，App 仅在本机回环端口 `127.0.0.1:1455/1457` 接收 OAuth 回调。
 - 登录成功后使用 `codex://auth/complete` 返回 App；该地址不参与 OAuth 重定向校验。
 - 兼容 API 默认 Base URL 为 `https://ai.nekocore.cn`。
 - 兼容模型列表由 `/v1/models` 自动获取，设置页不提供手动模型输入。
-- 聊天使用 SSE 流式响应；服务端返回 `reasoning_content`、`reasoning` 或 `thinking` 时显示可折叠思考过程。
-- `gpt*` 模型支持 Fast 闪电开关；推理档位按官方顺序为 `轻度 / 中 / 高 / 极高 / Max / Ultra`。
+- 聊天使用 SSE 流式响应；服务端返回 `reasoning_content`、`reasoning` 或 `thinking` 时
+  显示可折叠思考过程。
+- `gpt*` 模型支持 Fast 闪电开关；推理档位为 `轻度 / 中 / 高 / 极高 / Max / Ultra`。
 
-## 产品目标
+## MCP 与 Skills
 
-- 使用 OpenAI 官方登录流程，安全获取账户状态、五小时限额与重置时间。
-- 支持添加其他 OpenAI 兼容服务。
-- 兼容 API 的默认 Base URL 为 `https://ai.nekocore.cn`。
-- 完整复刻官方 Codex 的视觉、交互与信息层级。
-- 默认界面语言为简体中文。
-- 保持低内存占用、低耗电、低冷启动时间和尽量小的安装包。
+设置页支持添加和管理两类 MCP 服务：
 
-## 工程原则
+- **STDIO**：启动命令、参数、环境变量、透传变量、工作目录和启动超时。
+- **Streamable HTTP**：URL、Bearer token、HTTP Headers、环境变量 Headers、OAuth。
 
-- 仅使用 SSH Git 远程地址，不使用 HTTP/HTTPS Git 远程。
-- 每个可交付步骤完成后必须构建、验证并推送。
-- 不引入无法证明必要的运行时依赖或大型 UI 框架。
-- 认证令牌必须通过 Android Keystore 保护，禁止写入日志、崩溃报告或明文配置。
-- 不保留历史兼容升级代码；未明确要求时直接采用当前版本的数据与接口设计。
-- 需求或实现方式不明确时，先确认再实现。
+MCP 工具以 `mcp__server__tool` 形式提供给 Agent，并支持工具级审批、`tools/list`
+分页、`tools/call`、resources、resource templates 和 prompts。项目中的
+`.agents/skills/*/SKILL.md` 会自动出现在设置页和 Agent 上下文。
 
-详细协作规则见 [AGENTS.md](AGENTS.md)。
+非敏感设置保存在应用私有目录 `files/settings/`：
+
+```text
+provider.json
+mcp.json
+project.json
+permissions.json
+```
+
+Agent 可通过 `settings_list`、`settings_read`、`settings_write` 读取和修改这些文件。
+API Key、Bearer token、OAuth token 和 Client Secret 不写入明文文件，只保存在
+Android Keystore 保护的凭据存储中。
 
 ## 构建
 
 环境要求：
 
-- JDK 25 或更高版本
+- JDK 17 或更高版本
 - Android SDK 37
 
 ```bash
+./gradlew :app:testDebugUnitTest
 ./gradlew :app:assembleDebug
 ```
 
-APK 输出：
+Debug APK：
 
 ```text
 app/build/outputs/apk/debug/app-debug.apk
 ```
 
-## 目录
+Release 构建：
 
-```text
-app/src/main/java/       Android 入口与业务代码
-app/src/main/res/        主题、布局与资源
-gradle/                  Gradle 版本与依赖目录
+```bash
+VERSION_NAME=0.2.0 VERSION_CODE=2 ./gradlew :app:assembleRelease
 ```
 
-## 许可证
+## 自动发布
+
+仓库包含 [`.github/workflows/android-release.yml`](.github/workflows/android-release.yml)。
+推送 `v*` 标签时会自动执行单元测试、Lint、Release 构建、上传 APK 并创建 GitHub Release：
+
+```bash
+git tag v0.2.0
+git push origin v0.2.0
+```
+
+正式签名发布需要在 GitHub Actions Secrets 中配置：
+
+- `ANDROID_KEYSTORE_BASE64`
+- `ANDROID_KEYSTORE_PASSWORD`
+- `ANDROID_KEY_ALIAS`
+- `ANDROID_KEY_PASSWORD`
+
+未配置签名 Secrets 时仍会构建未签名 Release APK 供诊断；发布正式版本前必须配置签名。
+
+## 工程结构
+
+```text
+app/src/main/java/cn/fantasynetwork/codex/   Android 入口、Agent、MCP、设置与会话
+app/src/main/assets/prompts/                  官方模型对应的基础提示词
+app/src/main/res/                             主题、布局、图标与字符串
+docs/                                         提示词、工具链、MCP 和资源来源说明
+.github/workflows/                            CI 与 GitHub Release
+```
+
+更多文档：
+
+- [MCP 配置与传输](docs/mcp.md)
+- [Agent 工具链](docs/agent-toolchain.md)
+- [资源来源与官方提示词](docs/asset-sources.md)
+
+## 安全
+
+- 认证令牌通过 Android Keystore 保护，不写入日志、崩溃报告或明文配置。
+- 官方 OpenAI 凭据与兼容 Provider 凭据分离保存。
+- MCP 工具默认需要审批；Plan 模式只暴露标记为只读的工具。
+- 修改项目文件前先阅读现有内容，使用 `apply_patch` 进行可审查的变更。
+
+## 关键词
+
+Android Codex client · ChatGPT Codex mobile · OpenAI Codex Android ·
+OpenAI-compatible API · AI coding agent · MCP client · Model Context Protocol ·
+Android AI assistant · Skills · SSE streaming · ChatGPT mobile client ·
+梦幻网络 · Fantasy Network
+
+## 许可证与署名
 
 本项目使用 [GNU Affero General Public License v3.0](LICENSE)。
+
+由 [Fantasy Network / 梦幻网络](https://github.com/FantasyNetworkCN) 开发维护。
+仓库地址：[FantasyNetworkCN/codex-mobile](https://github.com/FantasyNetworkCN/codex-mobile)。
