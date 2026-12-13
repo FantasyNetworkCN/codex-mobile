@@ -183,4 +183,10 @@
     <string name="branch_unavailable">当前消息无法创建分支</string>
     <string name="edit_and_resend">编辑并重发</string>
     <string name="resend">重新发送</string>
+    <string name="about_project">关于本项目</string>
+    <string name="github_repository">GitHub 仓库</string>
+    <string name="github_repository_detail">FantasyNetworkCN / codex-mobile</string>
+    <string name="developer_attribution">由梦幻网络开发</string>
+    <string name="developer_attribution_detail">Fantasy Network · 梦幻网络</string>
+    <string name="license_attribution">GNU Affero General Public License v3.0</string>
 </resources>

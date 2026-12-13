@@ -1,6 +1,8 @@
 package cn.fantasynetwork.codex;
 
 import android.app.Activity;
+import android.content.Intent;
+import android.net.Uri;
 import android.os.Bundle;
 import android.view.View;
 import android.view.inputmethod.InputMethodManager;
@@ -58,6 +60,12 @@ public final class SettingsActivity extends Activity implements OpenAiAuthManage
             }
         });
         findViewById(R.id.provider_save_button).setOnClickListener(view -> saveProvider());
+        findViewById(R.id.settings_github).setOnClickListener(view -> startActivity(
+                new Intent(
+                        Intent.ACTION_VIEW,
+                        Uri.parse("https://github.com/FantasyNetworkCN/codex-mobile")
+                )
+        ));
 
         ProviderConfig config = ProviderConfig.load(this);
         baseUrlInput.setText(config.baseUrl);
