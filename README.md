@@ -12,6 +12,7 @@ Codex Mobile 是面向 Android 的原生 Codex 客户端。项目目标是在移
 - 五小时限额、每周限额、重置时间与重置次数操作
 - OpenAI 兼容 API 配置、自动模型列表与流式聊天
 - STDIO / Streamable HTTP MCP 服务管理、工具发现、审批与 Agent 调用
+- 应用设置使用 `files/settings/*.json` 文件存储，Agent 可通过设置文件工具读取和修改
 - 输入器附件菜单、图片/文本/PDF/文件选择与多模态请求
 - 官方模型选择浮层、推理档位、Fast 闪电开关与深度思考内容展示
 - 思考用时标题、可折叠命令分组与 Shell 输出卡片

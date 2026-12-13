@@ -1815,11 +1815,7 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
                         output = ProjectSandbox.denied("用户拒绝了这个 MCP 工具调用");
                     } else {
                         try {
-                            output = McpClient.call(
-                                    binding.server,
-                                    binding.toolName,
-                                    new JSONObject(call.arguments)
-                            );
+                            output = McpManager.execute(binding, call.arguments);
                         } catch (Exception error) {
                             output = ProjectSandbox.denied(
                                     error.getMessage() == null

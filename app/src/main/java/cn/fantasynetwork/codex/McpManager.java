@@ -56,13 +56,15 @@ final class McpManager {
                             new Binding(
                                     server,
                                     originalName,
-                                    !readOnly || server.requiresApproval(originalName)
+                                    !readOnly || server.requiresApproval(originalName),
+                                    "tool"
                             )
                     );
                     if (readOnly) {
                         result.readOnlyNames.add(exposedName);
                     }
                 }
+                addOperations(result, server);
             } catch (Exception error) {
                 result.errors.add(server.name + "：" + message(error));
             }
@@ -94,6 +96,30 @@ final class McpManager {
             }
         }
         return ProjectSandbox.denied("MCP 工具不可用：" + exposedName);
+    }
+
+    static String execute(Binding binding, String arguments) {
+        try {
+            JSONObject params = arguments == null || arguments.isEmpty()
+                    ? new JSONObject() : new JSONObject(arguments);
+            if ("tool".equals(binding.operation)) {
+                return McpClient.call(binding.server, binding.toolName, params);
+            }
+            JSONObject result = McpClient.operation(
+                    binding.server,
+                    binding.operation,
+                    params
+            );
+            return new JSONObject()
+                    .put("ok", true)
+                    .put("server", binding.server.name)
+                    .put("result", result == null ? JSONObject.NULL : result)
+                    .toString();
+        } catch (Exception error) {
+            return ProjectSandbox.denied(
+                    error.getMessage() == null ? "MCP 操作失败" : error.getMessage()
+            );
+        }
     }
 
     static boolean isMcpTool(String name) {
@@ -160,6 +186,59 @@ final class McpManager {
         return error.getMessage() == null ? "连接失败" : error.getMessage();
     }
 
+    private static void addOperations(ToolSet result, McpServerConfig server) throws Exception {
+        addOperation(
+                result, server, "list_resources", "resources/list",
+                "List MCP resources exposed by this server.", new JSONObject()
+        );
+        addOperation(
+                result, server, "read_resource", "resources/read",
+                "Read an MCP resource by URI.",
+                new JSONObject().put("type", "object")
+                        .put("properties", new JSONObject().put(
+                                "uri", new JSONObject().put("type", "string")
+                                        .put("description", "MCP resource URI.")
+                        ))
+                        .put("required", new JSONArray().put("uri"))
+        );
+        addOperation(
+                result, server, "list_resource_templates", "resources/templates/list",
+                "List MCP resource templates.", new JSONObject()
+        );
+        addOperation(
+                result, server, "list_prompts", "prompts/list",
+                "List MCP prompts exposed by this server.", new JSONObject()
+        );
+        addOperation(
+                result, server, "get_prompt", "prompts/get",
+                "Get an MCP prompt by name.",
+                new JSONObject().put("type", "object")
+                        .put("properties", new JSONObject()
+                                .put("name", new JSONObject().put("type", "string"))
+                                .put("arguments", new JSONObject().put("type", "object")))
+                        .put("required", new JSONArray().put("name"))
+        );
+    }
+
+    private static void addOperation(
+            ToolSet result,
+            McpServerConfig server,
+            String suffix,
+            String operation,
+            String description,
+            JSONObject schema
+    ) throws Exception {
+        String name = exposedName(server, suffix, result.bindings);
+        result.definitions.put(name, new JSONObject()
+                .put("type", "function")
+                .put("function", new JSONObject()
+                        .put("name", name)
+                        .put("description", description)
+                        .put("parameters", schema)));
+        result.bindings.put(name, new Binding(server, suffix, false, operation));
+        result.readOnlyNames.add(name);
+    }
+
     static final class ToolSet {
         final Map<String, JSONObject> definitions = new LinkedHashMap<>();
         final Map<String, Binding> bindings = new LinkedHashMap<>();
@@ -180,11 +259,18 @@ final class McpManager {
         final McpServerConfig server;
         final String toolName;
         final boolean requiresApproval;
+        final String operation;
 
-        Binding(McpServerConfig server, String toolName, boolean requiresApproval) {
+        Binding(
+                McpServerConfig server,
+                String toolName,
+                boolean requiresApproval,
+                String operation
+        ) {
             this.server = server;
             this.toolName = toolName;
             this.requiresApproval = requiresApproval;
+            this.operation = operation;
         }
     }
 }

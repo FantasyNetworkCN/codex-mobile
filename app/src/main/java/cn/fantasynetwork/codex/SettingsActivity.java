@@ -43,6 +43,7 @@ public final class SettingsActivity extends Activity implements OpenAiAuthManage
     private TextView modelError;
     private TextView endpointDetail;
     private LinearLayout mcpServerList;
+    private LinearLayout skillList;
     private boolean modelsLoadingInFlight;
 
     @Override
@@ -62,6 +63,7 @@ public final class SettingsActivity extends Activity implements OpenAiAuthManage
         modelError = findViewById(R.id.provider_model_error);
         endpointDetail = findViewById(R.id.provider_endpoint_detail);
         mcpServerList = findViewById(R.id.mcp_server_list);
+        skillList = findViewById(R.id.settings_skill_list);
 
         findViewById(R.id.settings_close_button).setOnClickListener(view -> finish());
         loginButton.setOnClickListener(view -> {
@@ -79,6 +81,7 @@ public final class SettingsActivity extends Activity implements OpenAiAuthManage
                         Uri.parse("https://github.com/FantasyNetworkCN/codex-mobile")
                 )
         ));
+        handleMcpOAuthIntent(getIntent());
 
         ProviderConfig config = ProviderConfig.load(this);
         baseUrlInput.setText(config.baseUrl);
@@ -95,12 +98,22 @@ public final class SettingsActivity extends Activity implements OpenAiAuthManage
             fetchModels(config);
         }
         renderMcpServers();
+        renderSkills();
     }
 
     @Override
     protected void onResume() {
         super.onResume();
         renderAccount(authManager.currentSession());
+        renderMcpServers();
+        renderSkills();
+    }
+
+    @Override
+    protected void onNewIntent(android.content.Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        handleMcpOAuthIntent(intent);
     }
 
     @Override
@@ -307,6 +320,15 @@ public final class SettingsActivity extends Activity implements OpenAiAuthManage
             TextView test = actionText(R.string.mcp_test);
             test.setOnClickListener(view -> testMcp(server));
             actions.addView(test);
+            if (server.isHttp()) {
+                TextView oauth = actionText(R.string.mcp_oauth_login);
+                oauth.setOnClickListener(view -> startMcpOAuth(server));
+                LinearLayout.LayoutParams oauthParams = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+                oauthParams.leftMargin = dp(8);
+                actions.addView(oauth, oauthParams);
+            }
             TextView delete = actionText(R.string.delete);
             delete.setOnClickListener(view -> confirmDeleteMcp(server));
             LinearLayout.LayoutParams deleteParams = new LinearLayout.LayoutParams(
@@ -320,6 +342,49 @@ public final class SettingsActivity extends Activity implements OpenAiAuthManage
                     ViewGroup.LayoutParams.WRAP_CONTENT);
             rowParams.topMargin = dp(8);
             mcpServerList.addView(row, rowParams);
+        }
+    }
+
+    private void renderSkills() {
+        if (skillList == null) {
+            return;
+        }
+        skillList.removeAllViews();
+        ProjectStore.Project project = ProjectStore.load(this);
+        if (project == null) {
+            TextView empty = new TextView(this);
+            empty.setText(R.string.skills_no_project);
+            empty.setTextColor(getColor(R.color.codex_text_tertiary));
+            empty.setTextSize(13);
+            skillList.addView(empty);
+            return;
+        }
+        List<SkillCatalog.Entry> entries = ProjectSandbox.skillEntries(this, project);
+        if (entries.isEmpty()) {
+            TextView empty = new TextView(this);
+            empty.setText(R.string.skills_empty);
+            empty.setTextColor(getColor(R.color.codex_text_tertiary));
+            empty.setTextSize(13);
+            skillList.addView(empty);
+            return;
+        }
+        for (SkillCatalog.Entry entry : entries) {
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.VERTICAL);
+            row.setPadding(dp(12), dp(9), dp(12), dp(9));
+            row.setBackgroundResource(R.drawable.bg_account_card);
+            TextView title = new TextView(this);
+            title.setText(entry.name);
+            title.setTextColor(getColor(R.color.codex_text_primary));
+            title.setTextSize(14);
+            row.addView(title);
+            TextView detail = new TextView(this);
+            detail.setText(entry.description);
+            detail.setTextColor(getColor(R.color.codex_text_secondary));
+            detail.setTextSize(12);
+            detail.setPadding(0, dp(3), 0, 0);
+            row.addView(detail);
+            skillList.addView(row);
         }
     }
 
@@ -351,6 +416,55 @@ public final class SettingsActivity extends Activity implements OpenAiAuthManage
                         getString(
                                 R.string.mcp_test_failed,
                                 error.getMessage() == null ? "未知错误" : error.getMessage()
+                        ),
+                        Toast.LENGTH_LONG
+                ).show());
+            }
+        });
+    }
+
+    private void startMcpOAuth(McpServerConfig server) {
+        loadExecutor.execute(() -> {
+            try {
+                Intent intent = McpOAuthManager.begin(this, server);
+                runOnUiThread(() -> startActivity(intent));
+            } catch (Exception error) {
+                runOnUiThread(() -> Toast.makeText(
+                        this,
+                        getString(
+                                R.string.mcp_test_failed,
+                                error.getMessage() == null ? "OAuth 启动失败" : error.getMessage()
+                        ),
+                        Toast.LENGTH_LONG
+                ).show());
+            }
+        });
+    }
+
+    private void handleMcpOAuthIntent(Intent intent) {
+        Uri data = intent == null ? null : intent.getData();
+        if (data == null || !"codex".equals(data.getScheme())
+                || !"mcp".equals(data.getHost())
+                || !"/oauth".equals(data.getPath())) {
+            return;
+        }
+        loadExecutor.execute(() -> {
+            try {
+                boolean completed = McpOAuthManager.complete(this, data);
+                runOnUiThread(() -> {
+                    renderMcpServers();
+                    Toast.makeText(
+                            this,
+                            completed ? R.string.mcp_oauth_success : R.string.mcp_oauth_cancelled,
+                            Toast.LENGTH_LONG
+                    ).show();
+                });
+            } catch (Exception error) {
+                runOnUiThread(() -> Toast.makeText(
+                        this,
+                        getString(
+                                R.string.mcp_test_failed,
+                                error.getMessage() == null ? "OAuth 完成失败" : error.getMessage()
                         ),
                         Toast.LENGTH_LONG
                 ).show());
@@ -503,6 +617,10 @@ public final class SettingsActivity extends Activity implements OpenAiAuthManage
                         updated.oauthClientSecret = text(oauthSecretInput);
                         updated.oauthResource = text(oauthResourceInput);
                         updated.oauthScopes = lines(text(scopesInput));
+                    updated.oauthAccessToken = config.oauthAccessToken;
+                    updated.oauthRefreshToken = config.oauthRefreshToken;
+                    updated.oauthTokenEndpoint = config.oauthTokenEndpoint;
+                    updated.oauthExpiresAt = config.oauthExpiresAt;
                     }
                     updated.toolApproval = parseMap(text(toolApproval), "=");
                     if (!updated.isValid()) {

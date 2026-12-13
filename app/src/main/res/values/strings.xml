@@ -221,4 +221,11 @@
     <string name="mcp_oauth_scopes">OAuth Scopes（每行一个）</string>
     <string name="mcp_invalid">请填写名称和有效的启动命令或 URL</string>
     <string name="mcp_tool_approval">工具审批（tool=approve/never，每行一个）</string>
+    <string name="mcp_oauth_login">OAuth 登录</string>
+    <string name="mcp_oauth_success">MCP OAuth 登录成功</string>
+    <string name="mcp_oauth_cancelled">MCP OAuth 未完成</string>
+    <string name="skills_title">Skills</string>
+    <string name="skills_description">自动读取当前项目 `.agents/skills/*/SKILL.md`，Agent 会在相关任务中加载完整说明。</string>
+    <string name="skills_empty">当前项目没有发现 Skills</string>
+    <string name="skills_no_project">请先在首页选择项目以发现 Skills</string>
 </resources>

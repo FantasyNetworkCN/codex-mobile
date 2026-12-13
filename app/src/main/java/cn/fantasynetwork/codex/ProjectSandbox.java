@@ -43,8 +43,28 @@ final class ProjectSandbox {
     }
 
     static Mode loadMode(Context context) {
-        String value = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-                .getString(KEY_MODE, Mode.REQUEST_APPROVAL.name());
+        String value = null;
+        try {
+            String stored = SettingsFileStore.read(context, SettingsFileStore.PERMISSIONS);
+            if (stored != null) {
+                value = new JSONObject(stored).optString("mode");
+            }
+        } catch (Exception ignored) {
+        }
+        if (value == null) {
+            value = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                    .getString(KEY_MODE, Mode.REQUEST_APPROVAL.name());
+            try {
+                SettingsFileStore.write(
+                        context,
+                        SettingsFileStore.PERMISSIONS,
+                        new JSONObject().put("mode", value).toString()
+                );
+                context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                        .edit().clear().apply();
+            } catch (Exception ignored) {
+            }
+        }
         try {
             return Mode.valueOf(value);
         } catch (Exception ignored) {
@@ -53,10 +73,14 @@ final class ProjectSandbox {
     }
 
     static void saveMode(Context context, Mode mode) {
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-                .edit()
-                .putString(KEY_MODE, mode.name())
-                .apply();
+        try {
+            SettingsFileStore.write(
+                    context,
+                    SettingsFileStore.PERMISSIONS,
+                    new JSONObject().put("mode", mode.name()).toString()
+            );
+        } catch (Exception ignored) {
+        }
     }
 
     static boolean requiresApproval(Mode mode, String toolName) {
@@ -64,6 +88,8 @@ final class ProjectSandbox {
                 || "request_user_input".equals(toolName)
                 || "update_plan".equals(toolName)
                 || "update_goal".equals(toolName)
+                || "settings_list".equals(toolName)
+                || "settings_read".equals(toolName)
                 || "multi_tool_use_parallel".equals(toolName)
                 || "list_files".equals(toolName)
                 || "read_file".equals(toolName)
@@ -74,6 +100,9 @@ final class ProjectSandbox {
             return false;
         }
         if ("delete_file".equals(toolName)) {
+            return true;
+        }
+        if ("settings_write".equals(toolName)) {
             return true;
         }
         if ("move_file".equals(toolName)) {
@@ -96,6 +125,31 @@ final class ProjectSandbox {
     static JSONArray toolDefinitions(boolean hasProject) {
         try {
             JSONArray tools = new JSONArray();
+            tools.put(functionTool(
+                    "settings_list",
+                    "List the app's file-backed settings. Secrets are never stored in these files.",
+                    objectSchema(new JSONObject(), new JSONArray())
+            ));
+            tools.put(functionTool(
+                    "settings_read",
+                    "Read a file-backed app setting such as provider.json, mcp.json, project.json, "
+                            + "or permissions.json.",
+                    objectSchema(
+                            new JSONObject().put("file", stringProperty("Setting file name.")),
+                            new JSONArray().put("file")
+                    )
+            ));
+            tools.put(functionTool(
+                    "settings_write",
+                    "Replace a file-backed app setting with valid JSON. Never write credentials "
+                            + "or tokens; use the app settings screen for secrets.",
+                    objectSchema(
+                            new JSONObject()
+                                    .put("file", stringProperty("Setting file name."))
+                                    .put("content", stringProperty("Complete JSON content.")),
+                            new JSONArray().put("file").put("content")
+                    )
+            ));
             if (hasProject) {
                 tools.put(functionTool(
                         "list_files",
@@ -443,6 +497,7 @@ final class ProjectSandbox {
                     "exec_command",
                     "write_stdin",
                     "close_session",
+                    "settings_write",
                     "multi_tool_use_parallel"
             };
             for (String name : mutatingTools) {
@@ -504,6 +559,31 @@ final class ProjectSandbox {
             JSONObject arguments = call.arguments == null || call.arguments.isEmpty()
                     ? new JSONObject()
                     : new JSONObject(call.arguments);
+            if ("settings_list".equals(call.name)) {
+                return new JSONObject()
+                        .put("ok", true)
+                        .put("files", new JSONArray(SettingsFileStore.list(context)))
+                        .toString();
+            }
+            if ("settings_read".equals(call.name)) {
+                String value = SettingsFileStore.read(
+                        context,
+                        arguments.getString("file")
+                );
+                return new JSONObject()
+                        .put("ok", true)
+                        .put("file", arguments.getString("file"))
+                        .put("content", value == null ? "" : value)
+                        .toString();
+            }
+            if ("settings_write".equals(call.name)) {
+                SettingsFileStore.write(
+                        context,
+                        arguments.getString("file"),
+                        arguments.getString("content")
+                );
+                return new JSONObject().put("ok", true).toString();
+            }
             if ("list_files".equals(call.name)) {
                 return listFiles(context.getContentResolver(), project, arguments);
             }
@@ -1314,8 +1394,15 @@ final class ProjectSandbox {
     }
 
     static String skillInstructions(Context context, ProjectStore.Project project) {
+        return SkillCatalog.format("r0", skillEntries(context, project));
+    }
+
+    static List<SkillCatalog.Entry> skillEntries(
+            Context context,
+            ProjectStore.Project project
+    ) {
         if (project == null) {
-            return "";
+            return new ArrayList<>();
         }
         ContentResolver resolver = context.getContentResolver();
         List<SkillCatalog.Entry> entries = new ArrayList<>();
@@ -1365,7 +1452,7 @@ final class ProjectSandbox {
             } catch (Exception ignored) {
             }
         }
-        return SkillCatalog.format("r0", entries);
+        return entries;
     }
 
     static String displayName(Context context, Mode mode) {

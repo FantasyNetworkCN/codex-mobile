@@ -97,6 +97,26 @@ final class McpClient {
         }
     }
 
+    static JSONObject operation(
+            McpServerConfig config,
+            String method,
+            JSONObject params
+    ) throws Exception {
+        try (Transport transport = open(config)) {
+            transport.initialize(config.startupTimeoutSec * 1000);
+            JSONObject response = transport.request(
+                    method,
+                    params == null ? new JSONObject() : params,
+                    Math.max(30_000, config.startupTimeoutSec * 1000)
+            );
+            JSONObject error = response.optJSONObject("error");
+            if (error != null) {
+                throw new IOException(error.optString("message", "MCP 请求失败"));
+            }
+            return response.optJSONObject("result");
+        }
+    }
+
     private static Transport open(McpServerConfig config) throws IOException {
         if (config.isHttp()) {
             return new HttpTransport(config);
@@ -318,6 +338,11 @@ final class McpClient {
                 }
                 if (bearer != null && !bearer.isEmpty()) {
                     connection.setRequestProperty("Authorization", "Bearer " + bearer);
+                } else {
+                    String oauthToken = McpOAuthManager.accessToken(config);
+                    if (!oauthToken.isEmpty()) {
+                        connection.setRequestProperty("Authorization", "Bearer " + oauthToken);
+                    }
                 }
                 for (Map.Entry<String, String> header : config.httpHeaders.entrySet()) {
                     connection.setRequestProperty(header.getKey(), header.getValue());

@@ -17,6 +17,7 @@ final class ProviderConfig {
     static final String DEFAULT_CODEX_MODEL = "gpt-5.6-sol";
 
     private static final String STORE_KEY = "openai_compatible_provider";
+    private static final String API_KEY_STORE_KEY = "openai_compatible_api_key";
 
     final String baseUrl;
     final String apiKey;
@@ -54,12 +55,39 @@ final class ProviderConfig {
     }
 
     static ProviderConfig load(Context context) {
-        String stored = new SecureStore(context).read(STORE_KEY);
+        SecureStore secure = new SecureStore(context);
+        String stored = null;
+        try {
+            stored = SettingsFileStore.read(context, SettingsFileStore.PROVIDER);
+        } catch (Exception ignored) {
+        }
+        String apiKey = secure.read(API_KEY_STORE_KEY);
         if (stored == null || stored.isEmpty()) {
-            return defaults();
+            String legacy = secure.read(STORE_KEY);
+            if (legacy == null || legacy.isEmpty()) {
+                return defaults();
+            }
+            try {
+                JSONObject legacyJson = new JSONObject(legacy);
+                apiKey = legacyJson.optString("api_key");
+                ProviderConfig migrated = fromJson(legacyJson, apiKey);
+                migrated.save(context);
+                secure.clear(STORE_KEY);
+                return migrated;
+            } catch (Exception ignored) {
+                return defaults();
+            }
         }
         try {
             JSONObject json = new JSONObject(stored);
+            return fromJson(json, apiKey);
+        } catch (Exception ignored) {
+            return defaults();
+        }
+    }
+
+    private static ProviderConfig fromJson(JSONObject json, String apiKey) {
+        try {
             List<String> models = new ArrayList<>();
             JSONArray modelsJson = json.optJSONArray("models");
             if (modelsJson != null) {
@@ -72,7 +100,7 @@ final class ProviderConfig {
             }
             return new ProviderConfig(
                     json.optString("base_url", DEFAULT_BASE_URL),
-                    json.optString("api_key"),
+                    apiKey,
                     json.optString("model", DEFAULT_MODEL),
                     models,
                     json.optString("reasoning_effort", "high"),
@@ -91,12 +119,17 @@ final class ProviderConfig {
         try {
             JSONObject json = new JSONObject()
                     .put("base_url", baseUrl)
-                    .put("api_key", apiKey)
                     .put("model", model)
                     .put("models", new JSONArray(models))
                     .put("reasoning_effort", reasoningEffort)
                     .put("fast_enabled", fastEnabled);
-            new SecureStore(context).write(STORE_KEY, json.toString());
+            SettingsFileStore.write(context, SettingsFileStore.PROVIDER, json.toString());
+            SecureStore secure = new SecureStore(context);
+            if (apiKey.isEmpty()) {
+                secure.clear(API_KEY_STORE_KEY);
+            } else {
+                secure.write(API_KEY_STORE_KEY, apiKey);
+            }
         } catch (Exception error) {
             throw new IllegalStateException("无法保存 API 设置", error);
         }

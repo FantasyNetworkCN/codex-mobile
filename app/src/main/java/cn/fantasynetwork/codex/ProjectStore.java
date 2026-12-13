@@ -9,6 +9,8 @@ import android.database.Cursor;
 import android.net.Uri;
 import android.provider.DocumentsContract;
 
+import org.json.JSONObject;
+
 final class ProjectStore {
     private static final String PREFS = "codex_project";
     private static final String KEY_URI = "tree_uri";
@@ -18,13 +20,51 @@ final class ProjectStore {
     }
 
     static Project load(Context context) {
-        SharedPreferences preferences = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
-        String uri = preferences.getString(KEY_URI, null);
-        String name = preferences.getString(KEY_NAME, null);
+        String stored = null;
+        try {
+            stored = SettingsFileStore.read(context, SettingsFileStore.PROJECT);
+        } catch (Exception ignored) {
+        }
+        String uri = null;
+        String name = null;
+        if (stored != null) {
+            try {
+                JSONObject json = new JSONObject(stored);
+                uri = json.optString("uri");
+                name = json.optString("name");
+            } catch (Exception ignored) {
+            }
+        } else {
+            SharedPreferences preferences = context.getSharedPreferences(
+                    PREFS,
+                    Context.MODE_PRIVATE
+            );
+            uri = preferences.getString(KEY_URI, null);
+            name = preferences.getString(KEY_NAME, null);
+            if (uri != null && name != null) {
+                save(context, new Project(Uri.parse(uri), name));
+                preferences.edit().clear().apply();
+            }
+        }
         if (uri == null || name == null) {
             return null;
         }
         return new Project(Uri.parse(uri), name);
+    }
+
+    private static void save(Context context, Project project) {
+        try {
+            SettingsFileStore.write(
+                    context,
+                    SettingsFileStore.PROJECT,
+                    new JSONObject()
+                            .put("uri", project.uri.toString())
+                            .put("name", project.name)
+                            .toString()
+            );
+        } catch (Exception error) {
+            throw new IllegalStateException("无法保存项目设置", error);
+        }
     }
 
     @SuppressLint("WrongConstant")
@@ -38,12 +78,9 @@ final class ProjectStore {
                 | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
         context.getContentResolver().takePersistableUriPermission(treeUri, flags);
         String name = queryDisplayName(context.getContentResolver(), treeUri);
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-                .edit()
-                .putString(KEY_URI, treeUri.toString())
-                .putString(KEY_NAME, name)
-                .apply();
-        return new Project(treeUri, name);
+        Project project = new Project(treeUri, name);
+        save(context, project);
+        return project;
     }
 
     static void clear(Context context) {
@@ -58,7 +95,10 @@ final class ProjectStore {
             } catch (SecurityException ignored) {
             }
         }
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().clear().apply();
+        try {
+            SettingsFileStore.write(context, SettingsFileStore.PROJECT, null);
+        } catch (Exception ignored) {
+        }
     }
 
     private static String queryDisplayName(ContentResolver resolver, Uri treeUri) {

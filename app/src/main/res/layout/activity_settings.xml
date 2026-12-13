@@ -277,6 +277,31 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="30dp"
                 android:fontFamily="@font/openai_sans_semibold"
+                android:text="@string/skills_title"
+                android:textColor="@color/codex_text_primary"
+                android:textSize="17sp" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="5dp"
+                android:lineSpacingExtra="2dp"
+                android:text="@string/skills_description"
+                android:textColor="@color/codex_text_secondary"
+                android:textSize="13sp" />
+
+            <LinearLayout
+                android:id="@+id/settings_skill_list"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:orientation="vertical" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="30dp"
+                android:fontFamily="@font/openai_sans_semibold"
                 android:text="@string/about_project"
                 android:textColor="@color/codex_text_primary"
                 android:textSize="17sp" />
