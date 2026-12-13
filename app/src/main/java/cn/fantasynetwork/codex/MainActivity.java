@@ -1179,6 +1179,8 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
                         null,
                         attachments
                 ));
+            } else if ("model_switch".equals(message.role)) {
+                addModelSwitchMessage(message.content, message.metadata);
             } else if ("assistant".equals(message.role)) {
                 addStoredAssistantMessage(
                         message.content,
@@ -2946,6 +2948,7 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
                 ? ProviderConfig.load(this)
                 : modelPickerConfig;
         ProviderConfig reset = current.withDefaultCodexModel();
+        recordModelSwitch(current.model, reset.model);
         reset.save(this);
         modelPickerConfig = reset;
         updateModelName();
@@ -2988,6 +2991,7 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
             row.setBackgroundResource(R.drawable.bg_drawer_item);
             row.setOnClickListener(view -> {
                 ProviderConfig selected = modelPickerConfig.withModel(model);
+                recordModelSwitch(modelPickerConfig.model, selected.model);
                 selected.save(this);
                 modelPickerConfig = selected;
                 updateModelName();
@@ -3001,6 +3005,74 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
             row.setAlpha(0f);
             row.animate().alpha(1f).setDuration(140).start();
         }
+    }
+
+    private void recordModelSwitch(String previousModel, String newModel) {
+        if (currentConversationId == null || previousModel == null
+                || previousModel.equals(newModel)) {
+            return;
+        }
+        try {
+            JSONObject metadata = new JSONObject()
+                    .put("previous_model", previousModel)
+                    .put("model", newModel);
+            conversationStore.appendMessage(
+                    currentConversationId,
+                    "model_switch",
+                    getString(R.string.model_switched, previousModel, newModel),
+                    null,
+                    metadata
+            );
+            addModelSwitchMessage(null, metadata.toString());
+            conversationScroll.setVisibility(View.VISIBLE);
+            emptyState.setVisibility(View.GONE);
+            scrollToBottom();
+        } catch (Exception error) {
+            Toast.makeText(this, R.string.model_switch_save_failed, Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void addModelSwitchMessage(String content, String rawMetadata) {
+        String previousModel = "";
+        String newModel = "";
+        try {
+            JSONObject metadata = new JSONObject(rawMetadata);
+            previousModel = metadata.optString("previous_model");
+            newModel = metadata.optString("model");
+        } catch (Exception ignored) {
+        }
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(10), dp(10), dp(10), dp(10));
+
+        View startRule = new View(this);
+        startRule.setBackgroundColor(getColor(R.color.codex_border));
+        row.addView(startRule, new LinearLayout.LayoutParams(dp(28), dp(1)));
+
+        ImageView icon = new ImageView(this);
+        icon.setImageResource(R.drawable.ic_codex_mark);
+        icon.setColorFilter(getColor(R.color.codex_text_tertiary));
+        LinearLayout.LayoutParams iconParams = new LinearLayout.LayoutParams(dp(16), dp(16));
+        iconParams.leftMargin = dp(10);
+        row.addView(icon, iconParams);
+
+        TextView label = new TextView(this);
+        label.setText(content == null || content.isEmpty()
+                ? getString(R.string.model_switched, previousModel, newModel)
+                : content);
+        label.setTextColor(getColor(R.color.codex_text_secondary));
+        label.setTextSize(12);
+        label.setSingleLine(true);
+        label.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        LinearLayout.LayoutParams labelParams = new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        labelParams.leftMargin = dp(8);
+        row.addView(label, labelParams);
+        messageList.addView(row, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+        ));
     }
 
     private void closeModelPicker() {
@@ -3699,7 +3771,7 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
             header.addView(icon, new LinearLayout.LayoutParams(dp(14), dp(14)));
 
             TextView summary = new TextView(MainActivity.this);
-            summary.setText(event.summary());
+            summary.setText(event.displaySummary());
             summary.setTextColor(getColor(R.color.codex_text_secondary));
             summary.setTextSize(11);
             summary.setSingleLine(true);

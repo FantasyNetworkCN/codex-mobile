@@ -60,6 +60,68 @@ final class ToolEvent {
         return output;
     }
 
+    String displaySummary() {
+        String path = path();
+        if (!path.isEmpty()) {
+            String action = isWriteOperation()
+                    ? "已编辑"
+                    : isReadOperation() ? "已读取" : "已处理";
+            return oneLine(action + " " + path);
+        }
+        if (isCommand()) {
+            return oneLine((success ? "已运行 " : "命令执行失败 ") + command());
+        }
+        return summary();
+    }
+
+    private String path() {
+        try {
+            JSONObject arguments = new JSONObject(this.arguments);
+            String value = firstNonEmpty(
+                    arguments.optString("path"),
+                    arguments.optString("file_path"),
+                    arguments.optString("target_path"),
+                    arguments.optString("directory")
+            );
+            if (!value.isEmpty()) {
+                return value;
+            }
+            if ("apply_patch".equals(name)) {
+                String patch = arguments.optString("patch");
+                for (String line : patch.split("\\R")) {
+                    if (line.startsWith("*** Update File: ")
+                            || line.startsWith("*** Add File: ")
+                            || line.startsWith("*** Delete File: ")) {
+                        return line.substring(line.indexOf(": ") + 2).trim();
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return "";
+    }
+
+    private boolean isWriteOperation() {
+        return "write_file".equals(name)
+                || "apply_patch".equals(name)
+                || "move_file".equals(name)
+                || "make_directory".equals(name);
+    }
+
+    private boolean isReadOperation() {
+        return name.startsWith("read_") || name.startsWith("list_")
+                || "view_image".equals(name);
+    }
+
+    private static String firstNonEmpty(String... values) {
+        for (String value : values) {
+            if (value != null && !value.isEmpty()) {
+                return value;
+            }
+        }
+        return "";
+    }
+
     String summary() {
         String command = command();
         if (!command.isEmpty()) {

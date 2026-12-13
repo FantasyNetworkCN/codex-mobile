@@ -167,4 +167,6 @@
     <string name="plan_pending">未开始</string>
     <string name="plan_in_progress">处理中</string>
     <string name="plan_completed">已完成</string>
+    <string name="model_switched">模型已从 %1$s 更改为 %2$s</string>
+    <string name="model_switch_save_failed">无法保存模型切换记录</string>
 </resources>
