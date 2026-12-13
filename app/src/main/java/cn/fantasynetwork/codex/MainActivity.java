@@ -3393,6 +3393,7 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
         private boolean hasReasoning;
         private boolean hasContent;
         private boolean markdownScheduled;
+        private boolean messageActionsShown;
 
         AssistantStreamView(
                 LinearLayout reasoningHeader,
@@ -3457,6 +3458,9 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
             } else {
                 renderMarkdownNow();
             }
+            if (hasContent) {
+                showMessageActions();
+            }
         }
 
         void finishStopped() {
@@ -3472,6 +3476,24 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
                     currentContentContainer.setAlpha(0.82f);
                 }
             }
+            showMessageActions();
+        }
+
+        private void showMessageActions() {
+            if (messageActionsShown || content.length() == 0) {
+                return;
+            }
+            messageActionsShown = true;
+            TextView copy = new TextView(MainActivity.this);
+            copy.setText(R.string.copy);
+            copy.setTextSize(12);
+            copy.setTextColor(getColor(R.color.codex_text_secondary));
+            copy.setGravity(Gravity.CENTER);
+            copy.setBackgroundResource(R.drawable.bg_icon_button);
+            copy.setPadding(dp(10), dp(6), dp(10), dp(6));
+            copy.setContentDescription(getString(R.string.copy));
+            copy.setOnClickListener(view -> copyToClipboard(content()));
+            timeline.addView(copy, new LinearLayout.LayoutParams(dp(56), dp(36)));
         }
 
         void showToolRunning(String name) {
@@ -3755,6 +3777,7 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
 
             LinearLayout body = new LinearLayout(MainActivity.this);
             body.setOrientation(LinearLayout.VERTICAL);
+            body.setVisibility(View.GONE);
             LinearLayout.LayoutParams bodyParams = new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT
@@ -3824,13 +3847,12 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
             }
             LinearLayout card = new LinearLayout(MainActivity.this);
             card.setOrientation(LinearLayout.VERTICAL);
-            card.setBackgroundResource(R.drawable.bg_tool_card);
             card.setPadding(0, 0, 0, 0);
 
             LinearLayout header = new LinearLayout(MainActivity.this);
             header.setOrientation(LinearLayout.HORIZONTAL);
             header.setGravity(Gravity.CENTER_VERTICAL);
-            header.setPadding(dp(10), dp(8), dp(10), dp(8));
+            header.setPadding(dp(2), dp(8), dp(2), dp(8));
             header.setClickable(true);
             header.setFocusable(true);
 
@@ -3856,14 +3878,15 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
             header.addView(summary, summaryParams);
 
             ImageView chevron = new ImageView(MainActivity.this);
-            chevron.setImageResource(R.drawable.ic_chevron_up);
+            chevron.setImageResource(R.drawable.ic_chevron_down);
             chevron.setColorFilter(getColor(R.color.codex_text_tertiary));
             header.addView(chevron, new LinearLayout.LayoutParams(dp(13), dp(13)));
 
             LinearLayout body = new LinearLayout(MainActivity.this);
             body.setOrientation(LinearLayout.VERTICAL);
             body.setPadding(dp(12), 0, dp(12), dp(10));
-            body.setVisibility(View.VISIBLE);
+            body.setBackgroundResource(R.drawable.bg_tool_card);
+            body.setVisibility(View.GONE);
 
             if (event.isCommand()) {
                 TextView shell = new TextView(MainActivity.this);
