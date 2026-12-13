@@ -63,6 +63,7 @@ final class ProjectSandbox {
         if (mode == Mode.FULL_ACCESS
                 || "request_user_input".equals(toolName)
                 || "update_plan".equals(toolName)
+                || "update_goal".equals(toolName)
                 || "multi_tool_use_parallel".equals(toolName)
                 || "list_files".equals(toolName)
                 || "read_file".equals(toolName)
@@ -397,6 +398,70 @@ final class ProjectSandbox {
             return tools;
         } catch (Exception error) {
             throw new IllegalStateException(error);
+        }
+    }
+
+    static JSONArray toolDefinitions(
+            boolean hasProject,
+            boolean planMode,
+            boolean goalMode
+    ) {
+        JSONArray tools = toolDefinitions(hasProject);
+        if (goalMode) {
+            try {
+                tools.put(functionTool(
+                        "update_goal",
+                        "Update the status of the saved thread goal. Use complete when the "
+                                + "objective is achieved, blocked when external input is required, "
+                                + "or paused when work should stop temporarily.",
+                        objectSchema(
+                                new JSONObject()
+                                        .put("status", new JSONObject()
+                                                .put("type", "string")
+                                                .put("enum", new JSONArray()
+                                                        .put("active")
+                                                        .put("complete")
+                                                        .put("blocked")
+                                                        .put("paused")))
+                                        .put("summary", stringProperty(
+                                                "Optional short explanation of the goal state."
+                                        )),
+                                new JSONArray().put("status")
+                        )
+                ));
+            } catch (Exception error) {
+                throw new IllegalStateException(error);
+            }
+        }
+        if (planMode) {
+            String[] mutatingTools = {
+                    "write_file",
+                    "apply_patch",
+                    "delete_file",
+                    "move_file",
+                    "make_directory",
+                    "exec_command",
+                    "write_stdin",
+                    "close_session",
+                    "multi_tool_use_parallel"
+            };
+            for (String name : mutatingTools) {
+                removeTool(tools, name);
+            }
+        }
+        return tools;
+    }
+
+    private static void removeTool(JSONArray tools, String name) {
+        for (int index = tools.length() - 1; index >= 0; index--) {
+            JSONObject tool = tools.optJSONObject(index);
+            if (tool == null) {
+                continue;
+            }
+            JSONObject function = tool.optJSONObject("function");
+            if (function != null && name.equals(function.optString("name"))) {
+                tools.remove(index);
+            }
         }
     }
 

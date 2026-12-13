@@ -61,6 +61,7 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
     private static final int REQUEST_ATTACH_IMAGES = 2002;
     private static final int REQUEST_ATTACH_FILES = 2003;
     private static final int MAX_ATTACHMENTS = 10;
+    private static final int MAX_GOAL_CONTINUATIONS = 8;
     private static final long MAX_IMAGE_ATTACHMENT_BYTES = 30L * 1024L * 1024L;
     private static final long MAX_FILE_ATTACHMENT_BYTES = 100L * 1024L * 1024L;
     private static final int MAX_AGENT_ROUNDS = 24;
@@ -104,6 +105,7 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
     private TextView permissionText;
     private HorizontalScrollView attachmentScroll;
     private LinearLayout attachmentStrip;
+    private LinearLayout modeStrip;
     private TextView usageAccountTitle;
     private TextView usageAccountDetail;
     private LinearLayout usageLoginPanel;
@@ -150,6 +152,10 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
     private ProjectSandbox.Mode sandboxMode;
     private volatile CompatibleApiClient.StreamCancellation activeStream;
     private boolean streamStopRequested;
+    private boolean planMode;
+    private boolean goalContinuationScheduled;
+    private int goalContinuationCount;
+    private ThreadGoal threadGoal;
     private String baseInstructions;
 
     @Override
@@ -167,6 +173,7 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
         renderAccount(authManager.currentSession());
         renderLoginProgress();
         updateModelName();
+        renderModeState();
         currentProject = ProjectStore.load(this);
         renderProjectState();
         handleDeepLink(getIntent());
@@ -235,6 +242,7 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
         permissionText = findViewById(R.id.permission_text);
         attachmentScroll = findViewById(R.id.attachment_scroll);
         attachmentStrip = findViewById(R.id.attachment_strip);
+        modeStrip = findViewById(R.id.mode_strip);
     }
 
     private void bindActions() {
@@ -320,6 +328,38 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
                 () -> {
                     dialog.dismiss();
                     openAttachmentPicker(false);
+                }
+        ));
+        View divider = new View(this);
+        divider.setBackgroundColor(getColor(R.color.codex_border));
+        LinearLayout.LayoutParams dividerParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                dp(1)
+        );
+        dividerParams.setMargins(dp(12), dp(6), dp(12), dp(6));
+        content.addView(divider, dividerParams);
+        content.addView(createComposerMenuRow(
+                R.drawable.ic_tasks,
+                (planMode ? "✓ " : "") + getString(R.string.plan_mode),
+                getString(R.string.plan_mode_description),
+                () -> {
+                    dialog.dismiss();
+                    togglePlanMode();
+                }
+        ));
+        content.addView(createComposerMenuRow(
+                R.drawable.ic_goal,
+                threadGoal == null
+                        ? getString(R.string.set_goal)
+                        : getString(R.string.manage_goal),
+                getString(R.string.goal_description),
+                () -> {
+                    dialog.dismiss();
+                    if (threadGoal == null) {
+                        showGoalEditor();
+                    } else {
+                        showGoalActions();
+                    }
                 }
         ));
         dialog.setContentView(content);
@@ -570,6 +610,416 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
         renderPendingAttachments();
     }
 
+    private void togglePlanMode() {
+        planMode = !planMode;
+        goalContinuationCount = 0;
+        saveConversationState();
+        renderModeState();
+        promptInput.setHint(planMode
+                ? getString(R.string.plan_mode_description)
+                : getString(R.string.prompt_hint));
+    }
+
+    private void renderModeState() {
+        modeStrip.removeAllViews();
+        if (planMode) {
+            modeStrip.addView(createModeChip(
+                    R.drawable.ic_tasks,
+                    getString(R.string.plan_mode_indicator),
+                    this::togglePlanMode
+            ));
+        }
+        if (threadGoal != null) {
+            modeStrip.addView(createModeChip(
+                    R.drawable.ic_goal,
+                    getString(R.string.goal_mode) + " · " + goalStatusText(threadGoal),
+                    this::showGoalActions
+            ));
+        }
+        modeStrip.setVisibility(
+                modeStrip.getChildCount() == 0 ? View.GONE : View.VISIBLE
+        );
+    }
+
+    private View createModeChip(int iconResource, String text, Runnable action) {
+        LinearLayout chip = new LinearLayout(this);
+        chip.setOrientation(LinearLayout.HORIZONTAL);
+        chip.setGravity(Gravity.CENTER_VERTICAL);
+        chip.setPadding(dp(9), dp(6), dp(9), dp(6));
+        chip.setBackgroundResource(R.drawable.bg_chip);
+        chip.setClickable(true);
+        chip.setFocusable(true);
+        chip.setOnClickListener(view -> action.run());
+
+        ImageView icon = new ImageView(this);
+        icon.setImageResource(iconResource);
+        icon.setColorFilter(getColor(R.color.codex_accent));
+        chip.addView(icon, new LinearLayout.LayoutParams(dp(14), dp(14)));
+
+        TextView label = new TextView(this);
+        label.setText(text);
+        label.setTextColor(getColor(R.color.codex_text_secondary));
+        label.setTextSize(11);
+        label.setSingleLine(true);
+        LinearLayout.LayoutParams labelParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+        );
+        labelParams.leftMargin = dp(5);
+        chip.addView(label, labelParams);
+
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+        );
+        params.rightMargin = dp(6);
+        chip.setLayoutParams(params);
+        return chip;
+    }
+
+    private void showGoalEditor() {
+        Dialog dialog = new Dialog(this);
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        LinearLayout content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        content.setPadding(dp(18), dp(16), dp(18), dp(14));
+        content.setBackgroundResource(R.drawable.bg_model_picker);
+
+        TextView title = new TextView(this);
+        title.setText(threadGoal == null ? R.string.set_goal : R.string.edit_goal);
+        title.setTextColor(getColor(R.color.codex_text_primary));
+        title.setTextSize(17);
+        title.setTypeface(Typeface.DEFAULT_BOLD);
+        content.addView(title);
+
+        TextView description = new TextView(this);
+        description.setText(R.string.goal_description);
+        description.setTextColor(getColor(R.color.codex_text_secondary));
+        description.setTextSize(12);
+        description.setLineSpacing(dp(2), 1f);
+        LinearLayout.LayoutParams descriptionParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+        );
+        descriptionParams.topMargin = dp(6);
+        content.addView(description, descriptionParams);
+
+        EditText objective = new EditText(this);
+        objective.setHint(R.string.goal_objective_hint);
+        objective.setText(threadGoal == null ? "" : threadGoal.objective);
+        objective.setTextColor(getColor(R.color.codex_text_primary));
+        objective.setHintTextColor(getColor(R.color.codex_text_tertiary));
+        objective.setBackgroundResource(R.drawable.bg_settings_field);
+        objective.setPadding(dp(12), dp(10), dp(12), dp(10));
+        objective.setMinLines(3);
+        objective.setMaxLines(8);
+        objective.setGravity(Gravity.TOP | Gravity.START);
+        objective.setInputType(android.text.InputType.TYPE_CLASS_TEXT
+                | android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        LinearLayout.LayoutParams objectiveParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+        );
+        objectiveParams.topMargin = dp(12);
+        content.addView(objective, objectiveParams);
+
+        LinearLayout actions = new LinearLayout(this);
+        actions.setOrientation(LinearLayout.HORIZONTAL);
+        actions.setGravity(Gravity.END);
+        LinearLayout.LayoutParams actionsParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+        );
+        actionsParams.topMargin = dp(14);
+        content.addView(actions, actionsParams);
+
+        TextView cancel = createDialogButton(R.string.cancel, false);
+        cancel.setOnClickListener(view -> dialog.dismiss());
+        actions.addView(cancel);
+
+        TextView save = createDialogButton(R.string.save_goal, true);
+        save.setOnClickListener(view -> {
+            String value = objective.getText().toString().trim();
+            if (value.isEmpty()) {
+                objective.requestFocus();
+                return;
+            }
+            updateThreadGoal(new ThreadGoal(
+                    value,
+                    ThreadGoal.ACTIVE,
+                    "",
+                    System.currentTimeMillis()
+            ));
+            dialog.dismiss();
+            Toast.makeText(this, R.string.goal_saved, Toast.LENGTH_SHORT).show();
+        });
+        LinearLayout.LayoutParams saveParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+        );
+        saveParams.leftMargin = dp(8);
+        actions.addView(save, saveParams);
+
+        dialog.setContentView(content);
+        dialog.setCanceledOnTouchOutside(true);
+        dialog.show();
+        Window window = dialog.getWindow();
+        if (window != null) {
+            window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+            window.setDimAmount(0.42f);
+            window.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+            WindowManager.LayoutParams params = window.getAttributes();
+            params.width = getResources().getDisplayMetrics().widthPixels - dp(32);
+            params.height = WindowManager.LayoutParams.WRAP_CONTENT;
+            params.gravity = Gravity.BOTTOM;
+            params.y = dp(16);
+            window.setAttributes(params);
+        }
+        objective.requestFocus();
+    }
+
+    private TextView createDialogButton(int textResource, boolean primary) {
+        TextView button = new TextView(this);
+        button.setText(textResource);
+        button.setTextSize(13);
+        button.setGravity(Gravity.CENTER);
+        button.setPadding(dp(16), dp(10), dp(16), dp(10));
+        button.setBackgroundResource(primary
+                ? R.drawable.bg_primary_button
+                : R.drawable.bg_secondary_button);
+        button.setTextColor(getColor(primary
+                ? R.color.codex_on_accent
+                : R.color.codex_text_primary));
+        button.setClickable(true);
+        button.setFocusable(true);
+        return button;
+    }
+
+    private void showGoalActions() {
+        if (threadGoal == null) {
+            showGoalEditor();
+            return;
+        }
+        Dialog dialog = new Dialog(this);
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        LinearLayout content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        content.setPadding(dp(10), dp(10), dp(10), dp(10));
+        content.setBackgroundResource(R.drawable.bg_composer_menu);
+
+        TextView title = new TextView(this);
+        title.setText(goalStatusText(threadGoal));
+        title.setTextColor(getColor(R.color.codex_text_primary));
+        title.setTextSize(15);
+        title.setTypeface(Typeface.DEFAULT_BOLD);
+        title.setPadding(dp(12), dp(8), dp(12), dp(4));
+        content.addView(title);
+
+        TextView objective = new TextView(this);
+        objective.setText(threadGoal.objective);
+        objective.setTextColor(getColor(R.color.codex_text_secondary));
+        objective.setTextSize(12);
+        objective.setLineSpacing(dp(2), 1f);
+        objective.setPadding(dp(12), 0, dp(12), dp(8));
+        objective.setMaxLines(4);
+        objective.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        content.addView(objective);
+
+        content.addView(createComposerMenuRow(
+                R.drawable.ic_goal,
+                getString(R.string.edit_goal),
+                "",
+                () -> {
+                    dialog.dismiss();
+                    showGoalEditor();
+                }
+        ));
+        boolean active = threadGoal.isActive();
+        content.addView(createComposerMenuRow(
+                R.drawable.ic_tasks,
+                getString(active ? R.string.pause_goal : R.string.resume_goal),
+                "",
+                () -> {
+                    updateThreadGoal(threadGoal.withStatus(
+                            active ? ThreadGoal.PAUSED : ThreadGoal.ACTIVE,
+                            ""
+                    ));
+                    dialog.dismiss();
+                }
+        ));
+        content.addView(createComposerMenuRow(
+                R.drawable.ic_close,
+                getString(R.string.clear_goal),
+                "",
+                () -> {
+                    updateThreadGoal(null);
+                    dialog.dismiss();
+                    Toast.makeText(this, R.string.goal_cleared, Toast.LENGTH_SHORT).show();
+                }
+        ));
+
+        dialog.setContentView(content);
+        dialog.setCanceledOnTouchOutside(true);
+        dialog.show();
+        Window window = dialog.getWindow();
+        if (window != null) {
+            window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+            window.setDimAmount(0.42f);
+            window.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+            WindowManager.LayoutParams params = window.getAttributes();
+            params.width = getResources().getDisplayMetrics().widthPixels - dp(32);
+            params.height = WindowManager.LayoutParams.WRAP_CONTENT;
+            params.gravity = Gravity.BOTTOM;
+            params.y = dp(16);
+            window.setAttributes(params);
+        }
+    }
+
+    private String goalStatusText(ThreadGoal goal) {
+        if (goal == null) {
+            return "";
+        }
+        if (ThreadGoal.PAUSED.equals(goal.status)) {
+            return getString(R.string.goal_paused);
+        }
+        if (ThreadGoal.COMPLETE.equals(goal.status)) {
+            return getString(R.string.goal_complete);
+        }
+        if (ThreadGoal.BLOCKED.equals(goal.status)) {
+            return getString(R.string.goal_blocked);
+        }
+        if (ThreadGoal.STALLED.equals(goal.status)) {
+            return getString(R.string.goal_stalled);
+        }
+        return getString(R.string.goal_active);
+    }
+
+    private void updateThreadGoal(ThreadGoal goal) {
+        threadGoal = goal;
+        goalContinuationCount = 0;
+        saveConversationState();
+        renderModeState();
+    }
+
+    private void saveConversationState() {
+        if (currentConversationId == null) {
+            return;
+        }
+        JSONObject metadata = conversationStore.loadConversationMetadata(
+                currentConversationId
+        );
+        try {
+            metadata.put("plan_mode", planMode);
+            if (threadGoal == null) {
+                metadata.remove("goal");
+            } else {
+                metadata.put("goal", threadGoal.toJson());
+            }
+        } catch (Exception ignored) {
+        }
+        conversationStore.updateConversationMetadata(currentConversationId, metadata);
+    }
+
+    private void applyConversationState(JSONObject metadata) {
+        planMode = metadata != null && metadata.optBoolean("plan_mode");
+        threadGoal = metadata == null
+                ? null
+                : ThreadGoal.fromJson(metadata.optJSONObject("goal"));
+        goalContinuationCount = 0;
+        renderModeState();
+        promptInput.setHint(planMode
+                ? getString(R.string.plan_mode_description)
+                : getString(R.string.prompt_hint));
+    }
+
+    private String handleUpdateGoal(CompatibleApiClient.ToolCall call) {
+        try {
+            JSONObject arguments = new JSONObject(call.arguments);
+            if (threadGoal == null) {
+                return ProjectSandbox.denied("当前没有目标");
+            }
+            String status = arguments.optString("status", ThreadGoal.ACTIVE);
+            String summary = arguments.optString("summary");
+            ThreadGoal updated = threadGoal.withStatus(status, summary);
+            runOnUiThread(() -> updateThreadGoal(updated));
+            return new JSONObject()
+                    .put("ok", true)
+                    .put("status", updated.status)
+                    .put("summary", updated.summary)
+                    .toString();
+        } catch (Exception error) {
+            return ProjectSandbox.denied("目标参数无效");
+        }
+    }
+
+    private void maybeContinueGoal(int generation) {
+        if (goalContinuationScheduled
+                || sendingMessage
+                || generation != chatGeneration
+                || threadGoal == null
+                || !threadGoal.isActive()) {
+            return;
+        }
+        if (goalContinuationCount >= MAX_GOAL_CONTINUATIONS) {
+            updateThreadGoal(threadGoal.withStatus(
+                    ThreadGoal.STALLED,
+                    getString(R.string.goal_continue_limit)
+            ));
+            return;
+        }
+        goalContinuationScheduled = true;
+        promptInput.postDelayed(() -> {
+            goalContinuationScheduled = false;
+            if (generation != chatGeneration
+                    || sendingMessage
+                    || threadGoal == null
+                    || !threadGoal.isActive()) {
+                return;
+            }
+            ProviderConfig config = ProviderConfig.load(this);
+            if (!config.isConfigured()) {
+                return;
+            }
+            goalContinuationCount++;
+            int continuationGeneration = ++chatGeneration;
+            sendingMessage = true;
+            streamStopRequested = false;
+            updateSendButton();
+            AssistantStreamView assistantView = addStreamingAssistant();
+            ProjectStore.Project project = currentProject;
+            ProjectSandbox.Mode mode = sandboxMode;
+            String prompt = planMode
+                    ? "继续完善计划。检查现有进度并更新计划，不要修改文件。"
+                    : "继续推进已保存的目标。根据当前结果执行下一步；"
+                    + "目标完成、受阻或需要暂停时调用 update_goal。";
+            workExecutor.execute(() -> {
+                try {
+                    runAgentConversation(
+                            config,
+                            project,
+                            mode,
+                            continuationGeneration,
+                            assistantView,
+                            prompt
+                    );
+                    runOnUiThread(() -> finishAssistantMessage(
+                            assistantView,
+                            "",
+                            continuationGeneration,
+                            true
+                    ));
+                } catch (Exception error) {
+                    runOnUiThread(() -> finishAssistantMessage(
+                            assistantView,
+                            error.getMessage() == null ? "请求失败" : error.getMessage(),
+                            continuationGeneration,
+                            false
+                    ));
+                }
+            });
+        }, 700L);
+    }
+
     private void refreshConversationLists() {
         workExecutor.execute(() -> {
             List<ConversationStore.ConversationSummary> pinned =
@@ -695,7 +1145,11 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
         workExecutor.execute(() -> {
             List<ConversationStore.StoredMessage> stored =
                     conversationStore.loadMessages(conversationId);
-            runOnUiThread(() -> renderStoredConversation(conversationId, stored));
+            JSONObject metadata = conversationStore.loadConversationMetadata(conversationId);
+            runOnUiThread(() -> {
+                applyConversationState(metadata);
+                renderStoredConversation(conversationId, stored);
+            });
         });
     }
 
@@ -1144,6 +1598,8 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
                     config.model
             );
         }
+        goalContinuationCount = 0;
+        saveConversationState();
         conversationStore.appendMessage(
                 currentConversationId,
                 "user",
@@ -1174,7 +1630,14 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
         ProjectSandbox.Mode mode = sandboxMode;
         workExecutor.execute(() -> {
             try {
-                runAgentConversation(config, project, mode, generation, assistantView);
+                runAgentConversation(
+                        config,
+                        project,
+                        mode,
+                        generation,
+                        assistantView,
+                        null
+                );
                 runOnUiThread(() -> finishAssistantMessage(
                         assistantView,
                         "",
@@ -1203,7 +1666,8 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
             ProjectStore.Project project,
             ProjectSandbox.Mode mode,
             int generation,
-            AssistantStreamView assistantView
+            AssistantStreamView assistantView,
+            String continuationPrompt
     ) throws Exception {
         AttachmentContent.prepareMessages(this, conversation);
         List<CompatibleApiClient.Message> requestMessages = new ArrayList<>();
@@ -1212,7 +1676,17 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
                 agentSystemPrompt(project, mode)
         ));
         requestMessages.addAll(conversation);
-        JSONArray tools = ProjectSandbox.toolDefinitions(project != null);
+        if (continuationPrompt != null && !continuationPrompt.isEmpty()) {
+            requestMessages.add(new CompatibleApiClient.Message(
+                    "user",
+                    continuationPrompt
+            ));
+        }
+        JSONArray tools = ProjectSandbox.toolDefinitions(
+                project != null,
+                planMode,
+                threadGoal != null && threadGoal.isActive()
+        );
 
         for (int round = 0; round < MAX_AGENT_ROUNDS; round++) {
             if (streamStopRequested) {
@@ -1277,7 +1751,9 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
             for (CompatibleApiClient.ToolCall call : result.toolCalls) {
                 long startedAt = SystemClock.elapsedRealtime();
                 String output;
-                if ("request_user_input".equals(call.name)) {
+                if ("update_goal".equals(call.name)) {
+                    output = handleUpdateGoal(call);
+                } else if ("request_user_input".equals(call.name)) {
                     output = requestUserInput(call);
                 } else if (ProjectSandbox.requiresApproval(mode, call.name)
                         && !requestToolApproval(call, project)) {
@@ -1651,6 +2127,30 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
                         .append("\n</INSTRUCTIONS>\n");
             }
         }
+        if (planMode) {
+            prompt.append("\n# Plan mode\n")
+                    .append("- Do not modify files, delete files, move files, create "
+                            + "directories, or run mutating shell commands.\n")
+                    .append("- Investigate with read-only tools and keep the user-visible plan "
+                            + "current with `update_plan`.\n")
+                    .append("- Present the plan and wait for the user to leave plan mode before "
+                            + "implementation.\n");
+        }
+        if (threadGoal != null) {
+            prompt.append("\n# Thread goal\n")
+                    .append("<objective>")
+                    .append(threadGoal.objective)
+                    .append("</objective>\n")
+                    .append("<status>")
+                    .append(threadGoal.status)
+                    .append("</status>\n")
+                    .append("- Continue working autonomously toward the objective when the "
+                            + "conversation is idle.\n")
+                    .append("- Call `update_goal` with status `complete`, `blocked`, or "
+                            + "`paused` when the objective reaches that state.\n")
+                    .append("- Do not ask for confirmation unless a decision materially "
+                            + "changes the outcome.\n");
+        }
         prompt.append("\n<environment_context>\n")
                 .append("<cwd>")
                 .append(project == null ? "scratch://" : "project://" + project.name)
@@ -1737,6 +2237,9 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
         if ("update_plan".equals(name)) {
             return "更新计划";
         }
+        if ("update_goal".equals(name)) {
+            return "更新目标";
+        }
         if ("request_user_input".equals(name)) {
             return "等待你的选择";
         }
@@ -1781,6 +2284,9 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
         sendingMessage = false;
         updateSendButton();
         scheduleScroll();
+        if (success) {
+            maybeContinueGoal(generation);
+        }
     }
 
     private void finishStoppedAssistantMessage(
@@ -1998,11 +2504,17 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
         sendingMessage = false;
         currentConversationId = null;
         conversation.clear();
+        planMode = false;
+        threadGoal = null;
+        goalContinuationScheduled = false;
+        goalContinuationCount = 0;
+        renderModeState();
         messageList.removeAllViews();
         clearPendingAttachments();
         conversationScroll.setVisibility(View.GONE);
         emptyState.setVisibility(View.VISIBLE);
         promptInput.setText("");
+        promptInput.setHint(R.string.prompt_hint);
         updateSendButton();
         closeDrawer();
         refreshConversationLists();
@@ -3124,6 +3636,9 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
         }
 
         private String toolGroupLabel(ToolEvent event) {
+            if ("update_goal".equals(event.name)) {
+                return getString(R.string.update_goal);
+            }
             if (event.isPlan()) {
                 return getString(R.string.updated_plan);
             }
@@ -3148,6 +3663,9 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
         }
 
         private View createToolCard(ToolEvent event) {
+            if (event.isPlan()) {
+                return createPlanCard(event);
+            }
             LinearLayout card = new LinearLayout(MainActivity.this);
             card.setOrientation(LinearLayout.VERTICAL);
             card.setBackgroundResource(R.drawable.bg_tool_card);
@@ -3267,6 +3785,98 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
             cardParams.topMargin = dp(6);
             card.setLayoutParams(cardParams);
             return card;
+        }
+
+        private View createPlanCard(ToolEvent event) {
+            LinearLayout card = new LinearLayout(MainActivity.this);
+            card.setOrientation(LinearLayout.VERTICAL);
+            card.setBackgroundResource(R.drawable.bg_tool_card);
+            card.setPadding(dp(12), dp(10), dp(12), dp(10));
+
+            TextView title = new TextView(MainActivity.this);
+            title.setText(R.string.plan_card_title);
+            title.setTextColor(getColor(R.color.codex_text_primary));
+            title.setTextSize(12);
+            title.setTypeface(Typeface.DEFAULT_BOLD);
+            card.addView(title);
+
+            JSONArray plan = null;
+            try {
+                plan = new JSONObject(event.arguments).optJSONArray("plan");
+                if (plan == null) {
+                    plan = new JSONObject(event.output).optJSONArray("plan");
+                }
+            } catch (Exception ignored) {
+            }
+            if (plan != null) {
+                for (int index = 0; index < plan.length(); index++) {
+                    JSONObject step = plan.optJSONObject(index);
+                    if (step == null) {
+                        continue;
+                    }
+                    String status = step.optString("status", "pending");
+                    LinearLayout row = new LinearLayout(MainActivity.this);
+                    row.setOrientation(LinearLayout.HORIZONTAL);
+                    row.setGravity(Gravity.TOP);
+                    LinearLayout.LayoutParams rowParams = new LinearLayout.LayoutParams(
+                            LinearLayout.LayoutParams.MATCH_PARENT,
+                            LinearLayout.LayoutParams.WRAP_CONTENT
+                    );
+                    rowParams.topMargin = dp(8);
+                    card.addView(row, rowParams);
+
+                    TextView marker = new TextView(MainActivity.this);
+                    marker.setText(planMarker(status));
+                    marker.setTextSize(12);
+                    marker.setTextColor(getColor(planColor(status)));
+                    row.addView(marker, new LinearLayout.LayoutParams(dp(18), dp(18)));
+
+                    TextView text = new TextView(MainActivity.this);
+                    text.setText(step.optString("step"));
+                    text.setTextColor(getColor(
+                            "completed".equals(status)
+                                    ? R.color.codex_text_tertiary
+                                    : R.color.codex_text_primary
+                    ));
+                    text.setTextSize(12);
+                    text.setLineSpacing(dp(2), 1f);
+                    LinearLayout.LayoutParams textParams = new LinearLayout.LayoutParams(
+                            0,
+                            LinearLayout.LayoutParams.WRAP_CONTENT,
+                            1f
+                    );
+                    textParams.leftMargin = dp(6);
+                    row.addView(text, textParams);
+                }
+            }
+
+            LinearLayout.LayoutParams cardParams = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+            );
+            cardParams.topMargin = dp(6);
+            card.setLayoutParams(cardParams);
+            return card;
+        }
+
+        private String planMarker(String status) {
+            if ("completed".equals(status)) {
+                return "✓";
+            }
+            if ("in_progress".equals(status)) {
+                return "◐";
+            }
+            return "○";
+        }
+
+        private int planColor(String status) {
+            if ("completed".equals(status)) {
+                return R.color.codex_text_tertiary;
+            }
+            if ("in_progress".equals(status)) {
+                return R.color.codex_accent;
+            }
+            return R.color.codex_text_secondary;
         }
 
         private String toolStatus(ToolEvent event) {
