@@ -17,7 +17,11 @@ final class ConversationStore extends SQLiteOpenHelper {
     private static final int DATABASE_VERSION = 2;
 
     ConversationStore(Context context) {
-        super(context.getApplicationContext(), DATABASE_NAME, null, DATABASE_VERSION);
+        this(context, DATABASE_NAME);
+    }
+
+    ConversationStore(Context context, String databaseName) {
+        super(context.getApplicationContext(), databaseName, null, DATABASE_VERSION);
     }
 
     @Override
@@ -85,16 +89,16 @@ final class ConversationStore extends SQLiteOpenHelper {
         );
     }
 
-    void appendMessage(
+    long appendMessage(
             String conversationId,
             String role,
             String content,
             String reasoning
     ) {
-        appendMessage(conversationId, role, content, reasoning, null);
+        return appendMessage(conversationId, role, content, reasoning, null);
     }
 
-    void appendMessage(
+    long appendMessage(
             String conversationId,
             String role,
             String content,
@@ -109,7 +113,7 @@ final class ConversationStore extends SQLiteOpenHelper {
         message.put("reasoning", reasoning);
         message.put("metadata", metadata == null ? "{}" : metadata.toString());
         message.put("created_at", now);
-        getWritableDatabase().insert("messages", null, message);
+        long messageId = getWritableDatabase().insert("messages", null, message);
 
         ContentValues conversation = new ContentValues();
         conversation.put("preview", normalizePreview(content));
@@ -120,6 +124,7 @@ final class ConversationStore extends SQLiteOpenHelper {
                 "id = ?",
                 new String[]{conversationId}
         );
+        return messageId;
     }
 
     boolean updateTitleIfCurrent(
@@ -182,7 +187,7 @@ final class ConversationStore extends SQLiteOpenHelper {
         List<StoredMessage> result = new ArrayList<>();
         try (Cursor cursor = getReadableDatabase().query(
                 "messages",
-                new String[]{"role", "content", "reasoning", "metadata"},
+                new String[]{"id", "role", "content", "reasoning", "metadata", "created_at"},
                 "conversation_id = ?",
                 new String[]{conversationId},
                 null,
@@ -191,10 +196,12 @@ final class ConversationStore extends SQLiteOpenHelper {
         )) {
             while (cursor.moveToNext()) {
                 result.add(new StoredMessage(
-                        cursor.getString(0),
+                        cursor.getLong(0),
                         cursor.getString(1),
-                        cursor.isNull(2) ? "" : cursor.getString(2),
-                        cursor.isNull(3) ? "{}" : cursor.getString(3)
+                        cursor.getString(2),
+                        cursor.isNull(3) ? "" : cursor.getString(3),
+                        cursor.isNull(4) ? "{}" : cursor.getString(4),
+                        cursor.getLong(5)
                 ));
             }
         }
@@ -286,6 +293,46 @@ final class ConversationStore extends SQLiteOpenHelper {
         }
     }
 
+    String branchConversation(String sourceId, long throughMessageId, String branchId) {
+        SQLiteDatabase database = getWritableDatabase();
+        long now = System.currentTimeMillis();
+        database.beginTransaction();
+        try {
+            database.execSQL(
+                    "INSERT INTO conversations "
+                            + "(id,title,preview,model,created_at,updated_at,pinned,metadata) "
+                            + "SELECT ?,title || ' · 分支',preview,model,?,?,0,metadata "
+                            + "FROM conversations WHERE id = ?",
+                    new Object[]{branchId, now, now, sourceId}
+            );
+            database.execSQL(
+                    "INSERT INTO messages "
+                            + "(conversation_id,role,content,reasoning,metadata,created_at) "
+                            + "SELECT ?,role,content,reasoning,metadata,created_at "
+                            + "FROM messages WHERE conversation_id = ? AND id <= ? ORDER BY id",
+                    new Object[]{branchId, sourceId, throughMessageId}
+            );
+            database.execSQL(
+                    "UPDATE conversations SET preview = COALESCE(("
+                            + "SELECT content FROM messages WHERE conversation_id = ? "
+                            + "ORDER BY id DESC LIMIT 1), '') WHERE id = ?",
+                    new Object[]{branchId, branchId}
+            );
+            database.setTransactionSuccessful();
+            return branchId;
+        } finally {
+            database.endTransaction();
+        }
+    }
+
+    void truncateMessagesFrom(String conversationId, long firstMessageId) {
+        getWritableDatabase().delete(
+                "messages",
+                "conversation_id = ? AND id >= ?",
+                new String[]{conversationId, Long.toString(firstMessageId)}
+        );
+    }
+
     private static ConversationSummary readSummary(Cursor cursor) {
         return new ConversationSummary(
                 cursor.getString(0),
@@ -345,16 +392,27 @@ final class ConversationStore extends SQLiteOpenHelper {
     }
 
     static final class StoredMessage {
+        final long id;
         final String role;
         final String content;
         final String reasoning;
         final String metadata;
+        final long createdAt;
 
-        StoredMessage(String role, String content, String reasoning, String metadata) {
+        StoredMessage(
+                long id,
+                String role,
+                String content,
+                String reasoning,
+                String metadata,
+                long createdAt
+        ) {
+            this.id = id;
             this.role = role;
             this.content = content;
             this.reasoning = reasoning;
             this.metadata = metadata;
+            this.createdAt = createdAt;
         }
     }
 }

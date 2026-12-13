@@ -33,6 +33,7 @@ import android.widget.HorizontalScrollView;
 import android.widget.ImageButton;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.PopupMenu;
 import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -1180,7 +1181,7 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
         for (ConversationStore.StoredMessage message : stored) {
             if ("user".equals(message.role)) {
                 List<Attachment> attachments = attachmentsFromMetadata(message.metadata);
-                addUserMessage(message.content, attachments);
+                addUserMessage(message.content, attachments, message.id, message.createdAt);
                 conversation.add(new CompatibleApiClient.Message(
                         "user",
                         message.content,
@@ -1192,6 +1193,7 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
                 addModelSwitchMessage(message.content, message.metadata);
             } else if ("assistant".equals(message.role)) {
                 addStoredAssistantMessage(
+                        message.id,
                         message.content,
                         message.reasoning,
                         message.metadata
@@ -1589,7 +1591,6 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
 
         emptyState.setVisibility(View.GONE);
         conversationScroll.setVisibility(View.VISIBLE);
-        addUserMessage(message, attachments);
         conversation.add(new CompatibleApiClient.Message(
                 "user",
                 message,
@@ -1620,13 +1621,15 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
         }
         goalContinuationCount = 0;
         saveConversationState();
-        conversationStore.appendMessage(
+        long userMessageId = conversationStore.appendMessage(
                 currentConversationId,
                 "user",
                 message,
                 null,
                 messageMetadata(attachments)
         );
+        addUserMessage(message, attachments, userMessageId, System.currentTimeMillis());
+        scrollToBottom();
         refreshConversationLists();
         if (!config.isConfigured()) {
             addStaticAssistantMessage(getString(R.string.configure_api_key), false);
@@ -2298,13 +2301,13 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
         view.finish(text, success);
         String finalContent = view.content();
         if (success && currentConversationId != null) {
-            conversationStore.appendMessage(
+            view.bindStoredMessageId(conversationStore.appendMessage(
                     currentConversationId,
                     "assistant",
                     finalContent,
                     view.reasoning(),
                     view.metadata()
-            );
+            ));
             refreshConversationLists();
         }
         if (success && !finalContent.isEmpty()) {
@@ -2328,13 +2331,13 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
         view.finishStopped();
         String partial = view.content();
         if (currentConversationId != null) {
-            conversationStore.appendMessage(
+            view.bindStoredMessageId(conversationStore.appendMessage(
                     currentConversationId,
                     "assistant",
                     partial,
                     view.reasoning(),
                     view.metadata()
-            );
+            ));
             refreshConversationLists();
         }
         if (!partial.isEmpty()) {
@@ -2346,7 +2349,12 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
         scheduleScroll();
     }
 
-    private void addUserMessage(String message, List<Attachment> attachments) {
+    private void addUserMessage(
+            String message,
+            List<Attachment> attachments,
+            long messageId,
+            long createdAt
+    ) {
         LinearLayout wrapper = new LinearLayout(this);
         wrapper.setOrientation(LinearLayout.VERTICAL);
         wrapper.setGravity(Gravity.END);
@@ -2387,6 +2395,35 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
             scrollParams.topMargin = message == null || message.isEmpty() ? 0 : dp(4);
             wrapper.addView(scroll, scrollParams);
         }
+
+        LinearLayout footer = new LinearLayout(this);
+        footer.setOrientation(LinearLayout.HORIZONTAL);
+        footer.setGravity(Gravity.CENTER_VERTICAL | Gravity.END);
+        TextView time = new TextView(this);
+        time.setText(formatMessageTime(createdAt));
+        time.setTextColor(getColor(R.color.codex_text_tertiary));
+        time.setTextSize(11);
+        time.setPadding(0, 0, dp(6), 0);
+        footer.addView(time);
+
+        ImageButton copy = new ImageButton(this);
+        copy.setImageResource(R.drawable.ic_copy);
+        copy.setBackgroundResource(R.drawable.bg_icon_button);
+        copy.setPadding(dp(6), dp(6), dp(6), dp(6));
+        copy.setContentDescription(getString(R.string.copy));
+        copy.setOnClickListener(view -> copyToClipboard(message));
+        footer.addView(copy, new LinearLayout.LayoutParams(dp(30), dp(30)));
+
+        ImageButton edit = new ImageButton(this);
+        edit.setImageResource(R.drawable.ic_compose);
+        edit.setBackgroundResource(R.drawable.bg_icon_button);
+        edit.setPadding(dp(6), dp(6), dp(6), dp(6));
+        edit.setContentDescription(getString(R.string.edit_and_resend));
+        edit.setOnClickListener(view -> showEditUserMessageDialog(
+                messageId, message, attachments
+        ));
+        footer.addView(edit, new LinearLayout.LayoutParams(dp(30), dp(30)));
+        wrapper.addView(footer);
 
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
@@ -2484,11 +2521,13 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
     }
 
     private void addStoredAssistantMessage(
+            long messageId,
             String content,
             String reasoning,
             String rawMetadata
     ) {
         AssistantStreamView view = addStreamingAssistant();
+        view.storedMessageId = messageId;
         view.restore(content, reasoning, rawMetadata);
     }
 
@@ -2508,22 +2547,106 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
         return new SimpleDateFormat(today ? "HH:mm" : "E HH:mm", Locale.CHINA).format(date);
     }
 
-    private void showAssistantMessageActions(String content, String reasoning) {
-        List<String> actions = new ArrayList<>();
-        actions.add(getString(R.string.copy));
-        if (reasoning != null && !reasoning.isEmpty()) {
-            actions.add(getString(R.string.copy_reasoning));
+    private void showBranchConversationAction(View anchor) {
+        if (!(anchor.getTag() instanceof Long)) {
+            return;
         }
-        new AlertDialog.Builder(this)
-                .setItems(actions.toArray(new String[0]), (dialog, which) -> {
-                    if (which == 0) {
-                        copyToClipboard(content);
-                    } else {
-                        copyToClipboard(reasoning);
-                    }
-                })
+        long messageId = (Long) anchor.getTag();
+        PopupMenu menu = new PopupMenu(this, anchor);
+        menu.getMenu().add(R.string.branch_in_new_chat);
+        menu.setOnMenuItemClickListener(item -> {
+            branchConversation(messageId);
+            return true;
+        });
+        menu.show();
+    }
+
+    private void branchConversation(long throughMessageId) {
+        if (currentConversationId == null || throughMessageId < 0) {
+            Toast.makeText(this, R.string.branch_unavailable, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        String sourceId = currentConversationId;
+        String branchId = ConversationStore.newConversationId();
+        workExecutor.execute(() -> {
+            conversationStore.branchConversation(sourceId, throughMessageId, branchId);
+            runOnUiThread(() -> {
+                loadConversation(branchId);
+                Toast.makeText(this, R.string.branch_created, Toast.LENGTH_SHORT).show();
+            });
+        });
+    }
+
+    private void showEditUserMessageDialog(
+            long messageId,
+            String original,
+            List<Attachment> attachments
+    ) {
+        EditText input = new EditText(this);
+        input.setText(original);
+        input.setTextColor(getColor(R.color.codex_text_primary));
+        input.setHintTextColor(getColor(R.color.codex_text_tertiary));
+        input.setMinLines(3);
+        input.setGravity(Gravity.TOP | Gravity.START);
+        input.setPadding(dp(18), dp(12), dp(18), dp(12));
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle(R.string.edit_and_resend)
+                .setView(input)
                 .setNegativeButton(R.string.cancel, null)
-                .show();
+                .setPositiveButton(R.string.resend, null)
+                .create();
+        dialog.setOnShowListener(ignored -> dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+                .setOnClickListener(view -> {
+                    String edited = input.getText().toString().trim();
+                    if (edited.isEmpty() && (attachments == null || attachments.isEmpty())) {
+                        input.requestFocus();
+                        return;
+                    }
+                    dialog.dismiss();
+                    editAndResendUserMessage(messageId, edited, attachments);
+                }));
+        dialog.show();
+        input.requestFocus();
+        input.setSelection(input.length());
+    }
+
+    private void editAndResendUserMessage(
+            long messageId,
+            String edited,
+            List<Attachment> attachments
+    ) {
+        if (currentConversationId == null || messageId < 0) {
+            return;
+        }
+        String conversationId = currentConversationId;
+        int generation = ++chatGeneration;
+        streamStopRequested = true;
+        if (activeStream != null) {
+            activeStream.cancel();
+            activeStream = null;
+        }
+        sendingMessage = false;
+        updateSendButton();
+        workExecutor.execute(() -> {
+            conversationStore.truncateMessagesFrom(conversationId, messageId);
+            List<ConversationStore.StoredMessage> stored =
+                    conversationStore.loadMessages(conversationId);
+            JSONObject metadata = conversationStore.loadConversationMetadata(conversationId);
+            runOnUiThread(() -> {
+                if (generation != chatGeneration) {
+                    return;
+                }
+                applyConversationState(metadata);
+                renderStoredConversation(conversationId, stored);
+                clearPendingAttachments();
+                if (attachments != null) {
+                    pendingAttachments.addAll(attachments);
+                    renderPendingAttachments();
+                }
+                promptInput.setText(edited);
+                submitMessage();
+            });
+        });
     }
 
     private void addPlaceholder(LinearLayout container, String text) {
@@ -3432,6 +3555,8 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
         private final long turnStartedAt = SystemClock.elapsedRealtime();
         private long turnFinishedAt = -1L;
         private long completedAt;
+        private long storedMessageId = -1L;
+        private ImageButton moreButton;
         private long restoredDurationMs = -1L;
         private boolean reasoningVisible = true;
         private boolean hasReasoning;
@@ -3461,8 +3586,7 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
             if (!hasReasoning) {
                 hasReasoning = true;
                 reasoningHeader.setVisibility(View.VISIBLE);
-                reasoningText.setVisibility(View.VISIBLE);
-                reasoningLabel.setText(R.string.thinking);
+                reasoningText.setVisibility(hasContent ? View.GONE : View.VISIBLE);
             }
             reasoning.append(delta);
             reasoningText.setText(reasoning);
@@ -3528,6 +3652,13 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
             showMessageActions();
         }
 
+        void bindStoredMessageId(long messageId) {
+            storedMessageId = messageId;
+            if (moreButton != null) {
+                moreButton.setTag(messageId);
+            }
+        }
+
         private void showMessageActions() {
             if (messageActionsShown || (content.length() == 0 && toolEvents.isEmpty())) {
                 return;
@@ -3555,9 +3686,9 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
             more.setColorFilter(getColor(R.color.codex_text_secondary));
             more.setPadding(dp(7), dp(7), dp(7), dp(7));
             more.setContentDescription(getString(R.string.more_actions));
-            more.setOnClickListener(view -> showAssistantMessageActions(
-                    content(), reasoning()
-            ));
+            moreButton = more;
+            more.setTag(storedMessageId);
+            more.setOnClickListener(MainActivity.this::showBranchConversationAction);
             footer.addView(more, new LinearLayout.LayoutParams(dp(32), dp(32)));
 
             TextView time = new TextView(MainActivity.this);
@@ -3797,16 +3928,14 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
             if (turnFinishedAt < 0) {
                 turnFinishedAt = SystemClock.elapsedRealtime();
             }
-            if (hasReasoning) {
+            if (reasoningHeader.getVisibility() == View.VISIBLE) {
                 setReasoningFinishedLabel(turnDurationMs());
             }
         }
 
         private void finishReasoning() {
-            if (!hasReasoning) {
-                return;
-            }
-            if (reasoningVisible) {
+            setReasoningFinishedLabel(turnDurationMs());
+            if (hasReasoning && reasoningVisible) {
                 reasoningVisible = false;
                 reasoningText.setVisibility(View.GONE);
                 reasoningChevron.setImageResource(R.drawable.ic_chevron_down);
