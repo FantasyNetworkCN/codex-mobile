@@ -5,6 +5,8 @@
 [![Android](https://img.shields.io/badge/Android-API%2026%2B-3DDC84?logo=android)](https://developer.android.com/)
 [![Java](https://img.shields.io/badge/Java-17-ED8B00?logo=openjdk)](https://openjdk.org/)
 [![License](https://img.shields.io/badge/license-AGPL--3.0-blue)](LICENSE)
+[![Android CI](https://github.com/FantasyNetworkCN/codex-mobile/actions/workflows/android-release.yml/badge.svg)](https://github.com/FantasyNetworkCN/codex-mobile/actions/workflows/android-release.yml)
+[![Latest release](https://img.shields.io/github/v/release/FantasyNetworkCN/codex-mobile?include_prereleases)](https://github.com/FantasyNetworkCN/codex-mobile/releases)
 [![GitHub stars](https://img.shields.io/github/stars/FantasyNetworkCN/codex-mobile?style=social)](https://github.com/FantasyNetworkCN/codex-mobile)
 
 Codex Mobile 是面向 Android 的原生 Codex 客户端，目标是在手机上提供接近官方 Codex
