@@ -8,6 +8,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+import org.json.JSONArray;
+import org.json.JSONObject;
+
 final class PatchEngine {
     private PatchEngine() {
     }
@@ -20,8 +23,9 @@ final class PatchEngine {
         void delete(String path) throws IOException;
     }
 
-    static String apply(String patch, FileAccess files) throws IOException {
+    static JSONObject apply(String patch, FileAccess files) throws IOException {
         List<Operation> operations = parse(patch);
+        JSONArray changes = new JSONArray();
         Map<String, String> pendingWrites = new HashMap<>();
         Set<String> pendingDeletes = new HashSet<>();
         Set<String> touched = new HashSet<>();
@@ -37,6 +41,7 @@ final class PatchEngine {
                 }
                 pendingWrites.put(operation.path, operation.content);
                 pendingDeletes.remove(operation.path);
+                addChange(changes, operation.path, lineCount(operation.content), 0);
                 continue;
             }
             if (current == null) {
@@ -45,6 +50,7 @@ final class PatchEngine {
             if (operation.type == Type.DELETE) {
                 pendingWrites.remove(operation.path);
                 pendingDeletes.add(operation.path);
+                addChange(changes, operation.path, 0, lineCount(current));
                 continue;
             }
 
@@ -64,6 +70,16 @@ final class PatchEngine {
             }
             pendingWrites.put(destination, updated);
             pendingDeletes.remove(destination);
+            int added = 0;
+            int deleted = 0;
+            for (Hunk hunk : operation.hunks) {
+                added += hunk.newLines.size();
+                deleted += hunk.oldLines.size();
+                int common = Math.min(hunk.oldLines.size(), hunk.newLines.size());
+                added -= common;
+                deleted -= common;
+            }
+            addChange(changes, destination, added, deleted);
         }
 
         for (Map.Entry<String, String> entry : pendingWrites.entrySet()) {
@@ -74,8 +90,39 @@ final class PatchEngine {
                 files.delete(path);
             }
         }
-        return "Success. Updated " + operations.size() + " file operation"
-                + (operations.size() == 1 ? "." : "s.");
+        try {
+            return new JSONObject()
+                    .put("result", "Success. Updated " + operations.size()
+                            + " file operation" + (operations.size() == 1 ? "." : "s."))
+                    .put("changes", changes);
+        } catch (Exception error) {
+            throw new IOException("无法记录文件变更", error);
+        }
+    }
+
+    private static void addChange(JSONArray changes, String path, int added, int deleted)
+            throws IOException {
+        try {
+            changes.put(new JSONObject()
+                    .put("path", path)
+                    .put("lines_added", added)
+                    .put("lines_deleted", deleted));
+        } catch (Exception error) {
+            throw new IOException("无法记录文件变更", error);
+        }
+    }
+
+    private static int lineCount(String value) {
+        if (value == null || value.isEmpty()) {
+            return 0;
+        }
+        int count = 1;
+        for (int index = 0; index < value.length(); index++) {
+            if (value.charAt(index) == '\n') {
+                count++;
+            }
+        }
+        return value.endsWith("\n") ? count - 1 : count;
     }
 
     private static String readVirtual(

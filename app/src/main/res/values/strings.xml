@@ -172,4 +172,11 @@
     <string name="rename_chat">重命名会话</string>
     <string name="save">保存</string>
     <string name="reconnecting_progress">正在重新连接… %1$d/%2$d</string>
+    <string name="worked_for">用时 %1$s</string>
+    <string name="more_actions">更多操作</string>
+    <string name="copy_reasoning">复制思考过程</string>
+    <string name="files_edited">已编辑 %1$d 个文件</string>
+    <string name="diff_totals">+%1$d -%2$d</string>
+    <string name="view_changes">查看变更</string>
+    <string name="show_more_files">再显示 %1$d 个文件</string>
 </resources>

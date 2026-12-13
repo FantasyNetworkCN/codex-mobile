@@ -1,5 +1,6 @@
 package cn.fantasynetwork.codex;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 final class ToolEvent {
@@ -30,6 +31,18 @@ final class ToolEvent {
         return "exec_command".equals(name)
                 || "write_stdin".equals(name)
                 || "close_session".equals(name);
+    }
+
+    JSONArray fileChanges() {
+        if (!"apply_patch".equals(name)) {
+            return null;
+        }
+        try {
+            JSONArray changes = new JSONObject(output).optJSONArray("changes");
+            return changes == null || changes.length() == 0 ? null : changes;
+        } catch (Exception ignored) {
+            return null;
+        }
     }
 
     boolean isPlan() {

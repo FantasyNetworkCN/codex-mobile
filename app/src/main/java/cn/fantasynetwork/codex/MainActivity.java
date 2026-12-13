@@ -2432,11 +2432,6 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
         reasoningHeader.setPadding(0, dp(4), 0, dp(4));
         reasoningHeader.setVisibility(View.GONE);
 
-        ImageView reasoningIcon = new ImageView(this);
-        reasoningIcon.setImageResource(R.drawable.ic_tasks);
-        reasoningIcon.setColorFilter(getColor(R.color.codex_text_secondary));
-        reasoningHeader.addView(reasoningIcon, new LinearLayout.LayoutParams(dp(14), dp(14)));
-
         TextView reasoningLabel = new TextView(this);
         reasoningLabel.setText(R.string.thinking);
         reasoningLabel.setTextColor(getColor(R.color.codex_text_secondary));
@@ -2446,7 +2441,6 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 1f
         );
-        reasoningLabelParams.leftMargin = dp(6);
         reasoningHeader.addView(reasoningLabel, reasoningLabelParams);
 
         ImageView reasoningChevron = new ImageView(this);
@@ -2505,6 +2499,31 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
         }
         clipboard.setPrimaryClip(ClipData.newPlainText(getString(R.string.app_name), text));
         Toast.makeText(this, R.string.copied, Toast.LENGTH_SHORT).show();
+    }
+
+    private String formatMessageTime(long timestamp) {
+        Date date = new Date(timestamp);
+        boolean today = new SimpleDateFormat("yyyyMMdd", Locale.CHINA).format(date)
+                .equals(new SimpleDateFormat("yyyyMMdd", Locale.CHINA).format(new Date()));
+        return new SimpleDateFormat(today ? "HH:mm" : "E HH:mm", Locale.CHINA).format(date);
+    }
+
+    private void showAssistantMessageActions(String content, String reasoning) {
+        List<String> actions = new ArrayList<>();
+        actions.add(getString(R.string.copy));
+        if (reasoning != null && !reasoning.isEmpty()) {
+            actions.add(getString(R.string.copy_reasoning));
+        }
+        new AlertDialog.Builder(this)
+                .setItems(actions.toArray(new String[0]), (dialog, which) -> {
+                    if (which == 0) {
+                        copyToClipboard(content);
+                    } else {
+                        copyToClipboard(reasoning);
+                    }
+                })
+                .setNegativeButton(R.string.cancel, null)
+                .show();
     }
 
     private void addPlaceholder(LinearLayout container, String text) {
@@ -3410,8 +3429,10 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
         private LinearLayout currentToolGroupBody;
         private TextView toolRunningView;
         private int currentToolGroupOffset = -1;
-        private long reasoningStartedAt = -1L;
-        private long reasoningFinishedAt = -1L;
+        private final long turnStartedAt = SystemClock.elapsedRealtime();
+        private long turnFinishedAt = -1L;
+        private long completedAt;
+        private long restoredDurationMs = -1L;
         private boolean reasoningVisible = true;
         private boolean hasReasoning;
         private boolean hasContent;
@@ -3437,7 +3458,6 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
             removeToolRunning();
             if (!hasReasoning) {
                 hasReasoning = true;
-                reasoningStartedAt = SystemClock.elapsedRealtime();
                 reasoningHeader.setVisibility(View.VISIBLE);
                 reasoningText.setVisibility(View.VISIBLE);
                 reasoningLabel.setText(R.string.thinking);
@@ -3464,6 +3484,7 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
         }
 
         void finish(String errorText, boolean success) {
+            finishTurn();
             finishReasoning();
             finalizeCurrentContent();
             removeToolRunning();
@@ -3489,6 +3510,7 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
         }
 
         void finishStopped() {
+            finishTurn();
             finishReasoning();
             finalizeCurrentContent();
             removeToolRunning();
@@ -3505,20 +3527,50 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
         }
 
         private void showMessageActions() {
-            if (messageActionsShown || content.length() == 0) {
+            if (messageActionsShown || (content.length() == 0 && toolEvents.isEmpty())) {
                 return;
             }
             messageActionsShown = true;
-            TextView copy = new TextView(MainActivity.this);
-            copy.setText(R.string.copy);
-            copy.setTextSize(12);
-            copy.setTextColor(getColor(R.color.codex_text_secondary));
-            copy.setGravity(Gravity.CENTER);
+            if (completedAt <= 0) {
+                completedAt = System.currentTimeMillis();
+            }
+            LinearLayout footer = new LinearLayout(MainActivity.this);
+            footer.setOrientation(LinearLayout.HORIZONTAL);
+            footer.setGravity(Gravity.CENTER_VERTICAL);
+
+            ImageButton copy = new ImageButton(MainActivity.this);
+            copy.setImageResource(R.drawable.ic_copy);
             copy.setBackgroundResource(R.drawable.bg_icon_button);
-            copy.setPadding(dp(10), dp(6), dp(10), dp(6));
+            copy.setColorFilter(getColor(R.color.codex_text_secondary));
+            copy.setPadding(dp(7), dp(7), dp(7), dp(7));
             copy.setContentDescription(getString(R.string.copy));
             copy.setOnClickListener(view -> copyToClipboard(content()));
-            timeline.addView(copy, new LinearLayout.LayoutParams(dp(56), dp(36)));
+            footer.addView(copy, new LinearLayout.LayoutParams(dp(32), dp(32)));
+
+            ImageButton more = new ImageButton(MainActivity.this);
+            more.setImageResource(R.drawable.ic_more);
+            more.setBackgroundResource(R.drawable.bg_icon_button);
+            more.setColorFilter(getColor(R.color.codex_text_secondary));
+            more.setPadding(dp(7), dp(7), dp(7), dp(7));
+            more.setContentDescription(getString(R.string.more_actions));
+            more.setOnClickListener(view -> showAssistantMessageActions(
+                    content(), reasoning()
+            ));
+            footer.addView(more, new LinearLayout.LayoutParams(dp(32), dp(32)));
+
+            TextView time = new TextView(MainActivity.this);
+            time.setText(formatMessageTime(completedAt));
+            time.setTextColor(getColor(R.color.codex_text_tertiary));
+            time.setTextSize(11);
+            LinearLayout.LayoutParams timeParams = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+            );
+            timeParams.leftMargin = dp(5);
+            footer.addView(time, timeParams);
+            footer.setAlpha(0f);
+            footer.animate().alpha(1f).setDuration(motionDuration()).start();
+            timeline.addView(footer);
         }
 
         void showReconnecting(int attempt, int maxAttempts) {
@@ -3587,7 +3639,9 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
                 }
                 return new JSONObject()
                         .put("tool_events", events)
-                        .put("reasoning_ms", reasoningDurationMs());
+                        .put("turn_duration_ms", turnDurationMs())
+                        .put("completed_at", completedAt > 0
+                                ? completedAt : System.currentTimeMillis());
             } catch (Exception ignored) {
                 return null;
             }
@@ -3599,7 +3653,9 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
             if (rawMetadata != null && !rawMetadata.isEmpty()) {
                 try {
                     JSONObject metadata = new JSONObject(rawMetadata);
-                    reasoningMs = metadata.optLong("reasoning_ms");
+                    reasoningMs = metadata.optLong("turn_duration_ms");
+                    restoredDurationMs = reasoningMs;
+                    completedAt = metadata.optLong("completed_at");
                     JSONArray values = metadata.optJSONArray("tool_events");
                     if (values != null) {
                         for (int index = 0; index < values.length(); index++) {
@@ -3623,12 +3679,8 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
                 reasoningVisible = false;
                 reasoningChevron.setImageResource(R.drawable.ic_chevron_down);
                 if (reasoningMs > 0) {
-                    reasoningStartedAt = SystemClock.elapsedRealtime() - reasoningMs;
-                    reasoningFinishedAt = SystemClock.elapsedRealtime();
                     setReasoningFinishedLabel(reasoningMs);
                 } else {
-                    reasoningStartedAt = SystemClock.elapsedRealtime();
-                    reasoningFinishedAt = reasoningStartedAt;
                     reasoningLabel.setText(R.string.reasoning_complete);
                 }
             }
@@ -3739,12 +3791,19 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
             }
         }
 
+        private void finishTurn() {
+            if (turnFinishedAt < 0) {
+                turnFinishedAt = SystemClock.elapsedRealtime();
+            }
+            if (hasReasoning) {
+                setReasoningFinishedLabel(turnDurationMs());
+            }
+        }
+
         private void finishReasoning() {
-            if (!hasReasoning || reasoningFinishedAt > 0) {
+            if (!hasReasoning) {
                 return;
             }
-            reasoningFinishedAt = SystemClock.elapsedRealtime();
-            setReasoningFinishedLabel(reasoningFinishedAt - reasoningStartedAt);
             if (reasoningVisible) {
                 reasoningVisible = false;
                 reasoningText.setVisibility(View.GONE);
@@ -3760,14 +3819,15 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
             } else {
                 value = (seconds / 60L) + "m " + (seconds % 60L) + "s";
             }
-            reasoningLabel.setText(getString(R.string.thought_for, value));
+            reasoningLabel.setText(getString(R.string.worked_for, value));
         }
 
-        private long reasoningDurationMs() {
-            if (reasoningStartedAt < 0 || reasoningFinishedAt <= reasoningStartedAt) {
-                return 0L;
+        private long turnDurationMs() {
+            if (restoredDurationMs >= 0) {
+                return restoredDurationMs;
             }
-            return reasoningFinishedAt - reasoningStartedAt;
+            long finished = turnFinishedAt >= 0 ? turnFinishedAt : SystemClock.elapsedRealtime();
+            return Math.max(0L, finished - turnStartedAt);
         }
 
         private void removeToolRunning() {
@@ -3829,6 +3889,11 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
                         : R.drawable.ic_chevron_down);
             });
 
+            if (firstEvent.fileChanges() != null) {
+                header.setVisibility(View.GONE);
+                bodyParams.leftMargin = 0;
+                body.setVisibility(View.VISIBLE);
+            }
             group.addView(header);
             group.addView(body, bodyParams);
             timeline.addView(group);
@@ -3878,6 +3943,9 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
         }
 
         private View createToolCard(ToolEvent event) {
+            if (event.fileChanges() != null) {
+                return createFileChangeCard(event);
+            }
             if (event.isPlan()) {
                 return createPlanCard(event);
             }
@@ -4000,6 +4068,134 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
             cardParams.topMargin = dp(6);
             card.setLayoutParams(cardParams);
             return card;
+        }
+
+        private View createFileChangeCard(ToolEvent event) {
+            JSONArray changes = event.fileChanges();
+            int added = 0;
+            int deleted = 0;
+            for (int index = 0; index < changes.length(); index++) {
+                JSONObject file = changes.optJSONObject(index);
+                if (file != null) {
+                    added += file.optInt("lines_added");
+                    deleted += file.optInt("lines_deleted");
+                }
+            }
+            LinearLayout card = new LinearLayout(MainActivity.this);
+            card.setOrientation(LinearLayout.VERTICAL);
+            card.setBackgroundResource(R.drawable.bg_tool_card);
+
+            LinearLayout header = new LinearLayout(MainActivity.this);
+            header.setOrientation(LinearLayout.HORIZONTAL);
+            header.setGravity(Gravity.CENTER_VERTICAL);
+            header.setPadding(dp(12), dp(11), dp(12), dp(10));
+            ImageView icon = new ImageView(MainActivity.this);
+            icon.setImageResource(R.drawable.ic_file);
+            icon.setColorFilter(getColor(R.color.codex_text_secondary));
+            header.addView(icon, new LinearLayout.LayoutParams(dp(30), dp(30)));
+
+            LinearLayout titles = new LinearLayout(MainActivity.this);
+            titles.setOrientation(LinearLayout.VERTICAL);
+            TextView title = new TextView(MainActivity.this);
+            title.setText(getString(R.string.files_edited, changes.length()));
+            title.setTextColor(getColor(R.color.codex_text_primary));
+            title.setTextSize(13);
+            titles.addView(title);
+            TextView totals = new TextView(MainActivity.this);
+            totals.setText(getString(R.string.diff_totals, added, deleted));
+            totals.setTextColor(getColor(R.color.codex_text_secondary));
+            totals.setTextSize(11);
+            titles.addView(totals);
+            LinearLayout.LayoutParams titleParams = new LinearLayout.LayoutParams(
+                    0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+            titleParams.leftMargin = dp(10);
+            header.addView(titles, titleParams);
+
+            TextView toggle = new TextView(MainActivity.this);
+            toggle.setText(R.string.view_changes);
+            toggle.setTextSize(11);
+            toggle.setTextColor(getColor(R.color.codex_text_secondary));
+            toggle.setBackgroundResource(R.drawable.bg_chip);
+            toggle.setPadding(dp(10), dp(7), dp(10), dp(7));
+            header.addView(toggle);
+            card.addView(header);
+
+            LinearLayout files = new LinearLayout(MainActivity.this);
+            files.setOrientation(LinearLayout.VERTICAL);
+            files.setPadding(dp(12), 0, dp(12), dp(8));
+            for (int index = 0; index < changes.length(); index++) {
+                JSONObject file = changes.optJSONObject(index);
+                if (file == null) {
+                    continue;
+                }
+                LinearLayout row = new LinearLayout(MainActivity.this);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                row.setGravity(Gravity.CENTER_VERTICAL);
+                row.setPadding(0, dp(8), 0, dp(8));
+                TextView path = new TextView(MainActivity.this);
+                path.setText(file.optString("path"));
+                path.setTextColor(getColor(R.color.codex_text_secondary));
+                path.setTextSize(11);
+                path.setSingleLine(true);
+                path.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
+                row.addView(path, new LinearLayout.LayoutParams(
+                        0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+                TextView count = new TextView(MainActivity.this);
+                count.setText(getString(R.string.diff_totals,
+                        file.optInt("lines_added"), file.optInt("lines_deleted")));
+                count.setTextColor(getColor(R.color.codex_text_secondary));
+                count.setTextSize(11);
+                row.addView(count);
+                row.setOnClickListener(view -> showPatchDetails(event));
+                row.setVisibility(index < 3 ? View.VISIBLE : View.GONE);
+                files.addView(row);
+            }
+            if (changes.length() > 3) {
+                TextView more = new TextView(MainActivity.this);
+                more.setText(getString(R.string.show_more_files, changes.length() - 3));
+                more.setTextColor(getColor(R.color.codex_text_secondary));
+                more.setTextSize(12);
+                more.setGravity(Gravity.CENTER_VERTICAL);
+                more.setPadding(dp(4), dp(10), dp(4), dp(10));
+                more.setOnClickListener(view -> {
+                    for (int index = 3; index < files.getChildCount(); index++) {
+                        files.getChildAt(index).setVisibility(View.VISIBLE);
+                    }
+                    more.setVisibility(View.GONE);
+                });
+                files.addView(more);
+            }
+            toggle.setOnClickListener(view -> files.setVisibility(
+                    files.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE));
+            card.addView(files);
+            LinearLayout.LayoutParams cardParams = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT);
+            cardParams.topMargin = dp(8);
+            card.setLayoutParams(cardParams);
+            return card;
+        }
+
+        private void showPatchDetails(ToolEvent event) {
+            String patch;
+            try {
+                patch = new JSONObject(event.arguments).optString("patch");
+            } catch (Exception error) {
+                patch = event.arguments;
+            }
+            final String patchText = patch;
+            TextView content = new TextView(MainActivity.this);
+            content.setText(boundedText(patchText, 30_000));
+            content.setTypeface(Typeface.MONOSPACE);
+            content.setTextIsSelectable(true);
+            content.setPadding(dp(18), dp(8), dp(18), dp(8));
+            new AlertDialog.Builder(MainActivity.this)
+                    .setTitle(R.string.view_changes)
+                    .setView(content)
+                    .setPositiveButton(R.string.copy, (dialog, which) ->
+                            copyToClipboard(patchText))
+                    .setNegativeButton(R.string.cancel, null)
+                    .show();
         }
 
         private View createPlanCard(ToolEvent event) {

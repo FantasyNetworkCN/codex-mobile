@@ -731,14 +731,11 @@ final class ProjectSandbox {
             ProjectStore.Project project,
             JSONObject arguments
     ) throws Exception {
-        String result = PatchEngine.apply(
+        JSONObject result = PatchEngine.apply(
                 arguments.getString("patch"),
                 new SafPatchAccess(context.getContentResolver(), project)
         );
-        return new JSONObject()
-                .put("ok", true)
-                .put("result", result)
-                .toString();
+        return result.put("ok", true).toString();
     }
 
     private static String moveFile(

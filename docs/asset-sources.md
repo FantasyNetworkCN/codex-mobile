@@ -28,6 +28,18 @@ The Android vector drawables use the original path data from these local Codex c
 - `XCrossed.tsx`
 - `Settings.tsx`
 - Fast mode lightning icon (`FastModeToggle`, module `VgFf`)
+- Reply copy icon (`Gn6l`, `890929.69a2551b24.js`)
+- Horizontal ellipsis icon (`gsKE`, `754301.797f1fb9d5.js`)
+
+## Stream Reconnect And Timing
+
+- The compatible provider follows the Codex `stream_max_retries = 5` default.
+- Retry timing honors `Retry-After`, otherwise uses exponential backoff with jitter.
+- Reconnect progress uses the official `Reconnecting... n/5` presentation.
+- Activity label transitions use the official moderate duration of 200 ms and ease-out behavior;
+  the Android animator-duration setting can disable them.
+- The transcript's elapsed time covers the full agent turn, including every model request and
+  tool round, rather than only the first streamed response.
 
 ## Model Picker
 
