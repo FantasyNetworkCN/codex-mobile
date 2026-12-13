@@ -3451,6 +3451,8 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
             this.reasoningChevron = reasoningChevron;
             this.reasoningText = reasoningText;
             this.timeline = timeline;
+            reasoningLabel.setText(R.string.thinking);
+            reasoningHeader.setVisibility(View.VISIBLE);
             reasoningHeader.setOnClickListener(view -> toggleReasoning());
         }
 
