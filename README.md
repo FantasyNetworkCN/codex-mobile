@@ -22,7 +22,7 @@ Codex Mobile 是面向 Android 的原生 Codex 客户端，目标是在手机上
 | Agent 工具链 | SAF 文件读写、`apply_patch`、搜索、命令会话、网页搜索与抓取 |
 | MCP | STDIO 与 Streamable HTTP、OAuth、tools/resources/prompts、工具审批 |
 | Skills | 自动发现项目 `.agents/skills/*/SKILL.md`，注入目录并完整读取 |
-| 移动端交互 | 会话分支、编辑重发、模型切换提示、思考用时、工具变更卡片 |
+| 移动端交互 | 会话分支、编辑重发、模型切换提示、思考用时、工具变更卡片、历史分页加载 |
 | 文件设置 | `files/settings/*.json` 文件持久化，无 root Agent 可读取和修改 |
 
 ## 下载

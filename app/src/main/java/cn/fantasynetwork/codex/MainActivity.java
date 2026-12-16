@@ -66,6 +66,7 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
     private static final int MAX_GOAL_CONTINUATIONS = 8;
     private static final long MAX_IMAGE_ATTACHMENT_BYTES = 30L * 1024L * 1024L;
     private static final long MAX_FILE_ATTACHMENT_BYTES = 100L * 1024L * 1024L;
+    private static final int HISTORY_PAGE_MESSAGES = 20;
     private static final String SANDBOX_LEARN_MORE_URL =
             "https://learn.chatgpt.com/docs/sandboxing?surface=app#how-you-control-it";
 
@@ -81,6 +82,7 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
     });
     private final List<CompatibleApiClient.Message> conversation = new ArrayList<>();
     private final List<Attachment> pendingAttachments = new ArrayList<>();
+    private final List<ConversationStore.StoredMessage> historyMessages = new ArrayList<>();
 
     private OpenAiAuthManager authManager;
     private ConversationStore conversationStore;
@@ -94,6 +96,10 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
     private ImageButton sendButton;
     private View emptyState;
     private LinearLayout messageList;
+    private TextView historyLoaderRow;
+    private View scrollAnchorChild;
+    private int historyStartIndex;
+    private int messageInsertIndex = -1;
     private LinearLayout pinnedListContainer;
     private LinearLayout recentListContainer;
     private TextView pinnedLabel;
@@ -1177,33 +1183,27 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
                 ? getString(R.string.app_name)
                 : summary.title);
         conversation.clear();
+        historyMessages.clear();
+        historyMessages.addAll(stored);
+        historyStartIndex = 0;
+        historyLoaderRow = null;
+        scrollAnchorChild = null;
+        messageInsertIndex = -1;
         messageList.removeAllViews();
-        for (ConversationStore.StoredMessage message : stored) {
+        for (ConversationStore.StoredMessage message : historyMessages) {
             if ("user".equals(message.role)) {
-                List<Attachment> attachments = attachmentsFromMetadata(message.metadata);
-                addUserMessage(message.content, attachments, message.id, message.createdAt);
                 conversation.add(new CompatibleApiClient.Message(
                         "user",
                         message.content,
                         null,
                         null,
-                        attachments
+                        attachmentsFromMetadata(message.metadata)
                 ));
-            } else if ("model_switch".equals(message.role)) {
-                addModelSwitchMessage(message.content, message.metadata);
-            } else if ("assistant".equals(message.role)) {
-                addStoredAssistantMessage(
-                        message.id,
-                        message.content,
-                        message.reasoning,
-                        message.metadata
-                );
-                if (!message.content.isEmpty()) {
-                    conversation.add(new CompatibleApiClient.Message(
-                            "assistant",
-                            message.content
-                    ));
-                }
+            } else if ("assistant".equals(message.role) && !message.content.isEmpty()) {
+                conversation.add(new CompatibleApiClient.Message(
+                        "assistant",
+                        message.content
+                ));
             }
         }
         if (stored.isEmpty()) {
@@ -1212,9 +1212,128 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
         } else {
             emptyState.setVisibility(View.GONE);
             conversationScroll.setVisibility(View.VISIBLE);
+            historyStartIndex = Math.max(0, historyMessages.size() - HISTORY_PAGE_MESSAGES);
+            renderHistoryMessages(historyStartIndex, historyMessages.size());
+            updateHistoryLoaderRow();
             scrollToBottom();
         }
         refreshConversationLists();
+    }
+
+    private void renderHistoryMessages(int from, int to) {
+        for (int index = from; index < to; index++) {
+            renderStoredMessage(historyMessages.get(index));
+        }
+    }
+
+    private void renderStoredMessage(ConversationStore.StoredMessage message) {
+        if ("user".equals(message.role)) {
+            addUserMessage(
+                    message.content,
+                    attachmentsFromMetadata(message.metadata),
+                    message.id,
+                    message.createdAt
+            );
+        } else if ("model_switch".equals(message.role)) {
+            addModelSwitchMessage(message.content, message.metadata);
+        } else if ("assistant".equals(message.role)) {
+            addStoredAssistantMessage(
+                    message.id,
+                    message.content,
+                    message.reasoning,
+                    message.metadata
+            );
+        }
+    }
+
+    private void loadEarlierHistory() {
+        if (historyStartIndex <= 0) {
+            return;
+        }
+        int previousStart = historyStartIndex;
+        int newStart = Math.max(0, previousStart - HISTORY_PAGE_MESSAGES);
+        anchorLoadedMessages();
+        messageInsertIndex = historyLoaderRow == null
+                ? 0
+                : messageList.indexOfChild(historyLoaderRow) + 1;
+        try {
+            renderHistoryMessages(newStart, previousStart);
+        } finally {
+            messageInsertIndex = -1;
+        }
+        historyStartIndex = newStart;
+        updateHistoryLoaderRow();
+    }
+
+    private void anchorLoadedMessages() {
+        if (scrollAnchorChild != null) {
+            return;
+        }
+        int loaderIndex = historyLoaderRow == null
+                ? -1
+                : messageList.indexOfChild(historyLoaderRow);
+        final View anchor = messageList.getChildAt(loaderIndex + 1);
+        if (anchor == null) {
+            return;
+        }
+        final int anchorTop = anchor.getTop();
+        scrollAnchorChild = anchor;
+        messageList.addOnLayoutChangeListener(new View.OnLayoutChangeListener() {
+            @Override
+            public void onLayoutChange(
+                    View view,
+                    int left,
+                    int top,
+                    int right,
+                    int bottom,
+                    int oldLeft,
+                    int oldTop,
+                    int oldRight,
+                    int oldBottom
+            ) {
+                view.removeOnLayoutChangeListener(this);
+                scrollAnchorChild = null;
+                int delta = anchor.getTop() - anchorTop;
+                if (delta != 0) {
+                    conversationScroll.scrollBy(0, delta);
+                }
+            }
+        });
+    }
+
+    private void updateHistoryLoaderRow() {
+        if (historyLoaderRow != null) {
+            messageList.removeView(historyLoaderRow);
+            historyLoaderRow = null;
+        }
+        if (historyStartIndex <= 0) {
+            return;
+        }
+        TextView row = new TextView(this);
+        row.setText(getString(R.string.load_earlier_messages, historyStartIndex));
+        row.setTextColor(getColor(R.color.codex_text_secondary));
+        row.setTextSize(12);
+        row.setPadding(dp(14), dp(7), dp(14), dp(7));
+        row.setBackgroundResource(R.drawable.bg_chip);
+        row.setClickable(true);
+        row.setFocusable(true);
+        row.setOnClickListener(view -> loadEarlierHistory());
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+        );
+        params.gravity = Gravity.CENTER_HORIZONTAL;
+        params.setMargins(0, dp(2), 0, dp(8));
+        messageList.addView(row, 0, params);
+        historyLoaderRow = row;
+    }
+
+    private void addMessageListChild(View view, LinearLayout.LayoutParams params) {
+        if (messageInsertIndex >= 0) {
+            messageList.addView(view, messageInsertIndex++, params);
+        } else {
+            messageList.addView(view, params);
+        }
     }
 
     private void showSearchDialog() {
@@ -2484,7 +2603,7 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
         );
         params.gravity = Gravity.END;
         params.setMargins(0, dp(8), 0, dp(8));
-        messageList.addView(wrapper, params);
+        addMessageListChild(wrapper, params);
     }
 
     private TextView addStaticAssistantMessage(String message, boolean pending) {
@@ -2507,7 +2626,7 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
                 LinearLayout.LayoutParams.WRAP_CONTENT
         );
         params.setMargins(0, dp(7), 0, dp(7));
-        messageList.addView(text, params);
+        addMessageListChild(text, params);
         return text;
     }
 
@@ -2559,7 +2678,7 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
         reasoningParams.setMargins(0, 0, 0, dp(6));
         container.addView(reasoningText, reasoningParams);
         container.addView(timeline);
-        messageList.addView(container, new LinearLayout.LayoutParams(
+        addMessageListChild(container, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
         ));
@@ -2744,6 +2863,11 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
         goalContinuationScheduled = false;
         goalContinuationCount = 0;
         renderModeState();
+        historyMessages.clear();
+        historyStartIndex = 0;
+        historyLoaderRow = null;
+        scrollAnchorChild = null;
+        messageInsertIndex = -1;
         messageList.removeAllViews();
         clearPendingAttachments();
         conversationScroll.setVisibility(View.GONE);
@@ -3350,7 +3474,7 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
                 0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
         labelParams.leftMargin = dp(8);
         row.addView(label, labelParams);
-        messageList.addView(row, new LinearLayout.LayoutParams(
+        addMessageListChild(row, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
         ));
