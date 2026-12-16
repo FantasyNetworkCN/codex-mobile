@@ -228,5 +228,6 @@
     <string name="skills_description">自动读取当前项目 `.agents/skills/*/SKILL.md`，Agent 会在相关任务中加载完整说明。</string>
     <string name="skills_empty">当前项目没有发现 Skills</string>
     <string name="skills_no_project">请先在首页选择项目以发现 Skills</string>
-    <string name="load_earlier_messages">显示更早的消息（还有 %1$d 条）</string>
+    <string name="load_earlier_messages">显示更早的消息</string>
+    <string name="loading_earlier_messages">正在加载更早的消息…</string>
 </resources>

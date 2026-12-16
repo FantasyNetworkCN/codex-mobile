@@ -11,6 +11,15 @@ final class ToolEvent {
     final long elapsedMs;
     final int contentOffset;
 
+    private String displaySummaryCache;
+    private boolean displaySummaryLoaded;
+    private String outputTextCache;
+    private boolean outputTextLoaded;
+    private String commandCache;
+    private boolean commandLoaded;
+    private JSONArray fileChangesCache;
+    private boolean fileChangesLoaded;
+
     ToolEvent(
             String name,
             String arguments,
@@ -33,16 +42,27 @@ final class ToolEvent {
                 || "close_session".equals(name);
     }
 
+    void warm() {
+        displaySummary();
+        outputText();
+        command();
+        fileChanges();
+    }
+
     JSONArray fileChanges() {
+        if (fileChangesLoaded) {
+            return fileChangesCache;
+        }
+        fileChangesLoaded = true;
         if (!"apply_patch".equals(name)) {
             return null;
         }
         try {
             JSONArray changes = new JSONObject(output).optJSONArray("changes");
-            return changes == null || changes.length() == 0 ? null : changes;
+            fileChangesCache = changes == null || changes.length() == 0 ? null : changes;
         } catch (Exception ignored) {
-            return null;
         }
+        return fileChangesCache;
     }
 
     boolean isPlan() {
@@ -50,41 +70,57 @@ final class ToolEvent {
     }
 
     String command() {
-        try {
-            return new JSONObject(arguments).optString("command");
-        } catch (Exception ignored) {
-            return "";
+        if (commandLoaded) {
+            return commandCache;
         }
+        commandLoaded = true;
+        try {
+            commandCache = new JSONObject(arguments).optString("command");
+        } catch (Exception ignored) {
+        }
+        return commandCache == null ? "" : commandCache;
     }
 
     String outputText() {
+        if (outputTextLoaded) {
+            return outputTextCache;
+        }
+        outputTextLoaded = true;
         try {
             JSONObject json = new JSONObject(output);
             String text = json.optString("output");
             if (!text.isEmpty()) {
-                return text;
+                outputTextCache = text;
+                return outputTextCache;
             }
             text = json.optString("error");
             if (!text.isEmpty()) {
-                return text;
+                outputTextCache = text;
+                return outputTextCache;
             }
         } catch (Exception ignored) {
         }
-        return output;
+        outputTextCache = output;
+        return outputTextCache;
     }
 
     String displaySummary() {
+        if (displaySummaryLoaded) {
+            return displaySummaryCache;
+        }
+        displaySummaryLoaded = true;
         String path = path();
         if (!path.isEmpty()) {
             String action = isWriteOperation()
                     ? "已编辑"
                     : isReadOperation() ? "已读取" : "已处理";
-            return oneLine(action + " " + path);
+            displaySummaryCache = oneLine(action + " " + path);
+        } else if (isCommand()) {
+            displaySummaryCache = oneLine((success ? "已运行 " : "命令执行失败 ") + command());
+        } else {
+            displaySummaryCache = summary();
         }
-        if (isCommand()) {
-            return oneLine((success ? "已运行 " : "命令执行失败 ") + command());
-        }
-        return summary();
+        return displaySummaryCache;
     }
 
     private String path() {

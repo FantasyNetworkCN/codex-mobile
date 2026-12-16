@@ -67,6 +67,8 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
     private static final long MAX_IMAGE_ATTACHMENT_BYTES = 30L * 1024L * 1024L;
     private static final long MAX_FILE_ATTACHMENT_BYTES = 100L * 1024L * 1024L;
     private static final int HISTORY_PAGE_MESSAGES = 20;
+    private static final int HISTORY_RENDER_CHUNK = 5;
+    private static final int HISTORY_AUTOLOAD_SCROLL_DP = 240;
     private static final String SANDBOX_LEARN_MORE_URL =
             "https://learn.chatgpt.com/docs/sandboxing?surface=app#how-you-control-it";
 
@@ -80,9 +82,14 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
         thread.setDaemon(true);
         return thread;
     });
+    private final ExecutorService historyExecutor = Executors.newSingleThreadExecutor(run -> {
+        Thread thread = new Thread(run, "codex-history");
+        thread.setDaemon(true);
+        return thread;
+    });
     private final List<CompatibleApiClient.Message> conversation = new ArrayList<>();
     private final List<Attachment> pendingAttachments = new ArrayList<>();
-    private final List<ConversationStore.StoredMessage> historyMessages = new ArrayList<>();
+    private final List<HistoryEntry> historyEntries = new ArrayList<>();
 
     private OpenAiAuthManager authManager;
     private ConversationStore conversationStore;
@@ -98,7 +105,11 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
     private LinearLayout messageList;
     private TextView historyLoaderRow;
     private View scrollAnchorChild;
-    private int historyStartIndex;
+    private long historyOldestMessageId;
+    private boolean historyHasEarlier;
+    private boolean historyLoading;
+    private boolean historyRendering;
+    private int historyGeneration;
     private int messageInsertIndex = -1;
     private LinearLayout pinnedListContainer;
     private LinearLayout recentListContainer;
@@ -253,6 +264,13 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
         attachmentScroll = findViewById(R.id.attachment_scroll);
         attachmentStrip = findViewById(R.id.attachment_strip);
         modeStrip = findViewById(R.id.mode_strip);
+        conversationScroll.setOnScrollChangeListener(
+                (view, scrollX, scrollY, oldScrollX, oldScrollY) -> {
+                    if (scrollY != oldScrollY) {
+                        maybeLoadEarlierHistory();
+                    }
+                }
+        );
     }
 
     private void bindActions() {
@@ -1158,23 +1176,25 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
         }
         sendingMessage = false;
         updateSendButton();
-        workExecutor.execute(() -> {
-            List<ConversationStore.StoredMessage> stored =
-                    conversationStore.loadMessages(conversationId);
+        historyExecutor.execute(() -> {
+            List<ConversationStore.StoredMessage> context =
+                    conversationStore.loadConversationContext(conversationId);
+            HistoryPage page = loadHistoryPage(conversationId, null);
             JSONObject metadata = conversationStore.loadConversationMetadata(conversationId);
             runOnUiThread(() -> {
                 if (generation != chatGeneration) {
                     return;
                 }
                 applyConversationState(metadata);
-                renderStoredConversation(conversationId, stored);
+                renderStoredConversation(conversationId, context, page);
             });
         });
     }
 
     private void renderStoredConversation(
             String conversationId,
-            List<ConversationStore.StoredMessage> stored
+            List<ConversationStore.StoredMessage> context,
+            HistoryPage page
     ) {
         currentConversationId = conversationId;
         ConversationStore.ConversationSummary summary =
@@ -1182,15 +1202,33 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
         conversationTitle.setText(summary == null
                 ? getString(R.string.app_name)
                 : summary.title);
-        conversation.clear();
-        historyMessages.clear();
-        historyMessages.addAll(stored);
-        historyStartIndex = 0;
+        applyConversationContext(context);
+        historyEntries.clear();
+        historyEntries.addAll(page.entries);
+        historyOldestMessageId = page.entries.isEmpty() ? 0L : page.entries.get(0).messageId;
+        historyHasEarlier = page.hasEarlier;
+        historyLoading = false;
+        historyGeneration++;
+        historyRendering = false;
         historyLoaderRow = null;
         scrollAnchorChild = null;
         messageInsertIndex = -1;
         messageList.removeAllViews();
-        for (ConversationStore.StoredMessage message : historyMessages) {
+        if (historyEntries.isEmpty()) {
+            conversationScroll.setVisibility(View.GONE);
+            emptyState.setVisibility(View.VISIBLE);
+        } else {
+            emptyState.setVisibility(View.GONE);
+            conversationScroll.setVisibility(View.VISIBLE);
+            historyRendering = true;
+            updateHistoryLoaderRow();
+            renderInitialHistoryPage(historyGeneration, historyEntries.size());
+        }
+    }
+
+    private void applyConversationContext(List<ConversationStore.StoredMessage> context) {
+        conversation.clear();
+        for (ConversationStore.StoredMessage message : context) {
             if ("user".equals(message.role)) {
                 conversation.add(new CompatibleApiClient.Message(
                         "user",
@@ -1206,63 +1244,209 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
                 ));
             }
         }
-        if (stored.isEmpty()) {
-            conversationScroll.setVisibility(View.GONE);
-            emptyState.setVisibility(View.VISIBLE);
-        } else {
-            emptyState.setVisibility(View.GONE);
-            conversationScroll.setVisibility(View.VISIBLE);
-            historyStartIndex = Math.max(0, historyMessages.size() - HISTORY_PAGE_MESSAGES);
-            renderHistoryMessages(historyStartIndex, historyMessages.size());
-            updateHistoryLoaderRow();
-            scrollToBottom();
-        }
-        refreshConversationLists();
     }
 
-    private void renderHistoryMessages(int from, int to) {
-        for (int index = from; index < to; index++) {
-            renderStoredMessage(historyMessages.get(index));
-        }
+    private HistoryPage loadHistoryPage(String conversationId, Long beforeMessageId) {
+        List<ConversationStore.StoredMessage> rows = beforeMessageId == null
+                ? conversationStore.loadMessagePage(conversationId, HISTORY_PAGE_MESSAGES)
+                : conversationStore.loadMessagePageBefore(
+                        conversationId,
+                        beforeMessageId,
+                        HISTORY_PAGE_MESSAGES
+                );
+        List<HistoryEntry> entries = prepareHistoryEntries(rows);
+        boolean hasEarlier = !entries.isEmpty()
+                && conversationStore.hasMessagesBefore(
+                        conversationId,
+                        entries.get(0).messageId
+                );
+        return new HistoryPage(entries, hasEarlier);
     }
 
-    private void renderStoredMessage(ConversationStore.StoredMessage message) {
-        if ("user".equals(message.role)) {
-            addUserMessage(
-                    message.content,
-                    attachmentsFromMetadata(message.metadata),
-                    message.id,
-                    message.createdAt
+    private List<HistoryEntry> prepareHistoryEntries(
+            List<ConversationStore.StoredMessage> rows
+    ) {
+        List<HistoryEntry> entries = new ArrayList<>(rows.size());
+        for (ConversationStore.StoredMessage row : rows) {
+            HistoryEntry entry = prepareHistoryEntry(row);
+            if (entry != null) {
+                entries.add(entry);
+            }
+        }
+        return entries;
+    }
+
+    private HistoryEntry prepareHistoryEntry(ConversationStore.StoredMessage row) {
+        if ("user".equals(row.role)) {
+            return new HistoryEntry(
+                    row.id,
+                    "user",
+                    row.content,
+                    null,
+                    null,
+                    row.createdAt,
+                    0L,
+                    0L,
+                    attachmentsFromMetadata(row.metadata),
+                    null
             );
-        } else if ("model_switch".equals(message.role)) {
-            addModelSwitchMessage(message.content, message.metadata);
-        } else if ("assistant".equals(message.role)) {
-            addStoredAssistantMessage(
-                    message.id,
-                    message.content,
-                    message.reasoning,
-                    message.metadata
+        }
+        if ("model_switch".equals(row.role)) {
+            return new HistoryEntry(
+                    row.id,
+                    "model_switch",
+                    row.content,
+                    null,
+                    modelSwitchLabel(row.content, row.metadata),
+                    row.createdAt,
+                    0L,
+                    0L,
+                    null,
+                    null
             );
         }
+        if (!"assistant".equals(row.role)) {
+            return null;
+        }
+        long turnDurationMs = 0L;
+        long completedAt = 0L;
+        List<ToolEvent> toolEvents = new ArrayList<>();
+        try {
+            JSONObject metadata = new JSONObject(row.metadata);
+            turnDurationMs = metadata.optLong("turn_duration_ms");
+            completedAt = metadata.optLong("completed_at");
+            JSONArray values = metadata.optJSONArray("tool_events");
+            if (values != null) {
+                for (int index = 0; index < values.length(); index++) {
+                    ToolEvent event = ToolEvent.fromJson(values.optJSONObject(index));
+                    if (event != null) {
+                        toolEvents.add(event);
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        for (ToolEvent event : toolEvents) {
+            event.warm();
+        }
+        return new HistoryEntry(
+                row.id,
+                "assistant",
+                row.content,
+                row.reasoning,
+                null,
+                row.createdAt,
+                turnDurationMs,
+                completedAt,
+                null,
+                toolEvents
+        );
     }
 
-    private void loadEarlierHistory() {
-        if (historyStartIndex <= 0) {
+    private void renderInitialHistoryPage(int generation, int end) {
+        if (generation != historyGeneration) {
             return;
         }
-        int previousStart = historyStartIndex;
-        int newStart = Math.max(0, previousStart - HISTORY_PAGE_MESSAGES);
-        anchorLoadedMessages();
+        int start = Math.max(0, end - HISTORY_RENDER_CHUNK);
+        renderHistoryEntries(start, end);
+        scrollToBottom();
+        if (start > 0) {
+            messageList.postOnAnimation(
+                    () -> renderInitialHistoryPage(generation, start)
+            );
+        } else {
+            historyRendering = false;
+        }
+    }
+
+    private void renderHistoryEntries(int from, int to) {
         messageInsertIndex = historyLoaderRow == null
                 ? 0
                 : messageList.indexOfChild(historyLoaderRow) + 1;
         try {
-            renderHistoryMessages(newStart, previousStart);
+            for (int index = from; index < to; index++) {
+                renderHistoryEntry(historyEntries.get(index));
+            }
         } finally {
             messageInsertIndex = -1;
         }
-        historyStartIndex = newStart;
-        updateHistoryLoaderRow();
+    }
+
+    private void renderHistoryEntry(HistoryEntry entry) {
+        if ("user".equals(entry.role)) {
+            addUserMessage(entry.content, entry.attachments, entry.messageId, entry.createdAt);
+        } else if ("model_switch".equals(entry.role)) {
+            addModelSwitchRow(entry.label);
+        } else if ("assistant".equals(entry.role)) {
+            addStoredAssistantMessage(entry);
+        }
+    }
+
+    private void loadEarlierHistory() {
+        if (!historyHasEarlier || historyLoading || historyRendering
+                || currentConversationId == null) {
+            return;
+        }
+        final String conversationId = currentConversationId;
+        final long beforeMessageId = historyOldestMessageId;
+        final int generation = historyGeneration;
+        historyLoading = true;
+        if (historyLoaderRow != null) {
+            historyLoaderRow.setText(R.string.loading_earlier_messages);
+        }
+        historyExecutor.execute(() -> {
+            HistoryPage page = loadHistoryPage(conversationId, beforeMessageId);
+            runOnUiThread(() -> {
+                if (generation != historyGeneration
+                        || !conversationId.equals(currentConversationId)) {
+                    return;
+                }
+                historyLoading = false;
+                if (page.entries.isEmpty()) {
+                    historyHasEarlier = false;
+                    updateHistoryLoaderRow();
+                    return;
+                }
+                historyEntries.addAll(0, page.entries);
+                historyOldestMessageId = page.entries.get(0).messageId;
+                historyHasEarlier = page.hasEarlier;
+                historyRendering = true;
+                updateHistoryLoaderRow();
+                prependHistoryEntries(generation, 0, page.entries.size());
+            });
+        });
+    }
+
+    private void prependHistoryEntries(int generation, int from, int end) {
+        if (generation != historyGeneration) {
+            historyRendering = false;
+            return;
+        }
+        int chunkEnd = Math.min(end, from + HISTORY_RENDER_CHUNK);
+        anchorLoadedMessages();
+        renderHistoryEntries(from, chunkEnd);
+        if (chunkEnd < end) {
+            messageList.postOnAnimation(
+                    () -> prependHistoryEntries(generation, chunkEnd, end)
+            );
+        } else {
+            historyRendering = false;
+        }
+    }
+
+    private void maybeLoadEarlierHistory() {
+        if (!historyHasEarlier || historyLoading || historyRendering
+                || historyLoaderRow == null) {
+            return;
+        }
+        View content = conversationScroll.getChildAt(0);
+        if (content == null || content.getHeight() <= conversationScroll.getHeight()) {
+            return;
+        }
+        if (conversationScroll.getScrollY() > dp(HISTORY_AUTOLOAD_SCROLL_DP)) {
+            return;
+        }
+        loadEarlierHistory();
     }
 
     private void anchorLoadedMessages() {
@@ -1306,11 +1490,11 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
             messageList.removeView(historyLoaderRow);
             historyLoaderRow = null;
         }
-        if (historyStartIndex <= 0) {
+        if (!historyHasEarlier) {
             return;
         }
         TextView row = new TextView(this);
-        row.setText(getString(R.string.load_earlier_messages, historyStartIndex));
+        row.setText(R.string.load_earlier_messages);
         row.setTextColor(getColor(R.color.codex_text_secondary));
         row.setTextSize(12);
         row.setPadding(dp(14), dp(7), dp(14), dp(7));
@@ -2692,15 +2876,10 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
         );
     }
 
-    private void addStoredAssistantMessage(
-            long messageId,
-            String content,
-            String reasoning,
-            String rawMetadata
-    ) {
+    private void addStoredAssistantMessage(HistoryEntry entry) {
         AssistantStreamView view = addStreamingAssistant();
-        view.storedMessageId = messageId;
-        view.restore(content, reasoning, rawMetadata);
+        view.storedMessageId = entry.messageId;
+        view.restore(entry);
     }
 
     private void copyToClipboard(String text) {
@@ -2799,17 +2978,18 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
         }
         sendingMessage = false;
         updateSendButton();
-        workExecutor.execute(() -> {
+        historyExecutor.execute(() -> {
             conversationStore.truncateMessagesFrom(conversationId, messageId);
-            List<ConversationStore.StoredMessage> stored =
-                    conversationStore.loadMessages(conversationId);
+            List<ConversationStore.StoredMessage> context =
+                    conversationStore.loadConversationContext(conversationId);
+            HistoryPage page = loadHistoryPage(conversationId, null);
             JSONObject metadata = conversationStore.loadConversationMetadata(conversationId);
             runOnUiThread(() -> {
                 if (generation != chatGeneration) {
                     return;
                 }
                 applyConversationState(metadata);
-                renderStoredConversation(conversationId, stored);
+                renderStoredConversation(conversationId, context, page);
                 clearPendingAttachments();
                 if (attachments != null) {
                     pendingAttachments.addAll(attachments);
@@ -2863,8 +3043,12 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
         goalContinuationScheduled = false;
         goalContinuationCount = 0;
         renderModeState();
-        historyMessages.clear();
-        historyStartIndex = 0;
+        historyEntries.clear();
+        historyOldestMessageId = 0L;
+        historyHasEarlier = false;
+        historyLoading = false;
+        historyRendering = false;
+        historyGeneration++;
         historyLoaderRow = null;
         scrollAnchorChild = null;
         messageInsertIndex = -1;
@@ -3438,6 +3622,13 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
     }
 
     private void addModelSwitchMessage(String content, String rawMetadata) {
+        addModelSwitchRow(modelSwitchLabel(content, rawMetadata));
+    }
+
+    private String modelSwitchLabel(String content, String rawMetadata) {
+        if (content != null && !content.isEmpty()) {
+            return content;
+        }
         String previousModel = "";
         String newModel = "";
         try {
@@ -3446,6 +3637,10 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
             newModel = metadata.optString("model");
         } catch (Exception ignored) {
         }
+        return getString(R.string.model_switched, previousModel, newModel);
+    }
+
+    private void addModelSwitchRow(String text) {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
@@ -3463,9 +3658,7 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
         row.addView(icon, iconParams);
 
         TextView label = new TextView(this);
-        label.setText(content == null || content.isEmpty()
-                ? getString(R.string.model_switched, previousModel, newModel)
-                : content);
+        label.setText(text);
         label.setTextColor(getColor(R.color.codex_text_secondary));
         label.setTextSize(12);
         label.setSingleLine(true);
@@ -3715,6 +3908,53 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
         return Math.round(value * getResources().getDisplayMetrics().density);
     }
 
+    private static final class HistoryEntry {
+        final long messageId;
+        final String role;
+        final String content;
+        final String reasoning;
+        final String label;
+        final long createdAt;
+        final long turnDurationMs;
+        final long completedAt;
+        final List<Attachment> attachments;
+        final List<ToolEvent> toolEvents;
+
+        HistoryEntry(
+                long messageId,
+                String role,
+                String content,
+                String reasoning,
+                String label,
+                long createdAt,
+                long turnDurationMs,
+                long completedAt,
+                List<Attachment> attachments,
+                List<ToolEvent> toolEvents
+        ) {
+            this.messageId = messageId;
+            this.role = role;
+            this.content = content;
+            this.reasoning = reasoning;
+            this.label = label;
+            this.createdAt = createdAt;
+            this.turnDurationMs = turnDurationMs;
+            this.completedAt = completedAt;
+            this.attachments = attachments;
+            this.toolEvents = toolEvents;
+        }
+    }
+
+    private static final class HistoryPage {
+        final List<HistoryEntry> entries;
+        final boolean hasEarlier;
+
+        HistoryPage(List<HistoryEntry> entries, boolean hasEarlier) {
+            this.entries = entries;
+            this.hasEarlier = hasEarlier;
+        }
+    }
+
     private final class AssistantStreamView {
         private final LinearLayout reasoningHeader;
         private final TextView reasoningLabel;
@@ -3957,29 +4197,14 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
             }
         }
 
-        void restore(String storedContent, String storedReasoning, String rawMetadata) {
-            long reasoningMs = 0L;
-            List<ToolEvent> events = new ArrayList<>();
-            if (rawMetadata != null && !rawMetadata.isEmpty()) {
-                try {
-                    JSONObject metadata = new JSONObject(rawMetadata);
-                    reasoningMs = metadata.optLong("turn_duration_ms");
-                    restoredDurationMs = reasoningMs;
-                    completedAt = metadata.optLong("completed_at");
-                    JSONArray values = metadata.optJSONArray("tool_events");
-                    if (values != null) {
-                        for (int index = 0; index < values.length(); index++) {
-                            ToolEvent event = ToolEvent.fromJson(
-                                    values.optJSONObject(index)
-                            );
-                            if (event != null) {
-                                events.add(event);
-                            }
-                        }
-                    }
-                } catch (Exception ignored) {
-                }
-            }
+        void restore(HistoryEntry entry) {
+            long reasoningMs = entry.turnDurationMs;
+            restoredDurationMs = reasoningMs;
+            completedAt = entry.completedAt;
+            List<ToolEvent> events = entry.toolEvents == null
+                    ? new ArrayList<>()
+                    : entry.toolEvents;
+            String storedReasoning = entry.reasoning;
             if (storedReasoning != null && !storedReasoning.isEmpty()) {
                 hasReasoning = true;
                 reasoningHeader.setVisibility(View.VISIBLE);
@@ -3994,7 +4219,7 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
                     reasoningLabel.setText(R.string.reasoning_complete);
                 }
             }
-            String value = storedContent == null ? "" : storedContent;
+            String value = entry.content == null ? "" : entry.content;
             int cursor = 0;
             int index = 0;
             while (index < events.size()) {

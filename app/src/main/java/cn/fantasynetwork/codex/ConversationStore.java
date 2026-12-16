@@ -195,17 +195,87 @@ final class ConversationStore extends SQLiteOpenHelper {
                 "id ASC"
         )) {
             while (cursor.moveToNext()) {
-                result.add(new StoredMessage(
-                        cursor.getLong(0),
-                        cursor.getString(1),
-                        cursor.getString(2),
-                        cursor.isNull(3) ? "" : cursor.getString(3),
-                        cursor.isNull(4) ? "{}" : cursor.getString(4),
-                        cursor.getLong(5)
-                ));
+                result.add(readMessage(cursor));
             }
         }
         return result;
+    }
+
+    List<StoredMessage> loadMessagePage(String conversationId, int limit) {
+        return loadMessagePage(conversationId, null, limit);
+    }
+
+    List<StoredMessage> loadMessagePageBefore(
+            String conversationId,
+            long beforeMessageId,
+            int limit
+    ) {
+        return loadMessagePage(conversationId, beforeMessageId, limit);
+    }
+
+    boolean hasMessagesBefore(String conversationId, long beforeMessageId) {
+        try (Cursor cursor = getReadableDatabase().rawQuery(
+                "SELECT 1 FROM messages WHERE conversation_id = ? AND id < ? LIMIT 1",
+                new String[]{conversationId, Long.toString(beforeMessageId)}
+        )) {
+            return cursor.moveToFirst();
+        }
+    }
+
+    List<StoredMessage> loadConversationContext(String conversationId) {
+        List<StoredMessage> result = new ArrayList<>();
+        try (Cursor cursor = getReadableDatabase().rawQuery(
+                "SELECT id, role, content, '' AS reasoning,"
+                        + " CASE WHEN role = 'user' THEN metadata ELSE '{}' END AS metadata,"
+                        + " created_at FROM messages"
+                        + " WHERE conversation_id = ? ORDER BY id ASC",
+                new String[]{conversationId}
+        )) {
+            while (cursor.moveToNext()) {
+                result.add(readMessage(cursor));
+            }
+        }
+        return result;
+    }
+
+    private List<StoredMessage> loadMessagePage(
+            String conversationId,
+            Long beforeMessageId,
+            int limit
+    ) {
+        List<StoredMessage> result = new ArrayList<>();
+        String selection = beforeMessageId == null
+                ? "conversation_id = ?"
+                : "conversation_id = ? AND id < ?";
+        String[] arguments = beforeMessageId == null
+                ? new String[]{conversationId}
+                : new String[]{conversationId, Long.toString(beforeMessageId)};
+        try (Cursor cursor = getReadableDatabase().query(
+                "messages",
+                new String[]{"id", "role", "content", "reasoning", "metadata", "created_at"},
+                selection,
+                arguments,
+                null,
+                null,
+                "id DESC",
+                Integer.toString(Math.max(1, limit))
+        )) {
+            while (cursor.moveToNext()) {
+                result.add(0, readMessage(cursor));
+            }
+        }
+        return result;
+    }
+
+    private static StoredMessage readMessage(Cursor cursor) {
+        return new StoredMessage(
+                cursor.getLong(0),
+                cursor.getString(1),
+                cursor.getString(2),
+                cursor.isNull(3) ? "" : cursor.getString(3),
+                cursor.isNull(4) ? "{}" : cursor.getString(4),
+                cursor.getLong(5)
+        );
     }
 
     JSONObject loadConversationMetadata(String conversationId) {
