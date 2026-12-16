@@ -66,7 +66,6 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
     private static final int MAX_GOAL_CONTINUATIONS = 8;
     private static final long MAX_IMAGE_ATTACHMENT_BYTES = 30L * 1024L * 1024L;
     private static final long MAX_FILE_ATTACHMENT_BYTES = 100L * 1024L * 1024L;
-    private static final int MAX_AGENT_ROUNDS = 24;
     private static final String SANDBOX_LEARN_MORE_URL =
             "https://learn.chatgpt.com/docs/sandboxing?surface=app#how-you-control-it";
 
@@ -1730,7 +1729,7 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
             }
         }
 
-        for (int round = 0; round < MAX_AGENT_ROUNDS; round++) {
+        while (true) {
             if (streamStopRequested) {
                 throw new IOException("cancelled");
             }
@@ -1855,7 +1854,6 @@ public final class MainActivity extends Activity implements OpenAiAuthManager.Li
                 }
             });
         }
-        throw new IOException("代理工具调用次数超过限制");
     }
 
     private void scheduleTitleGeneration(
